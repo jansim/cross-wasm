@@ -63,7 +63,7 @@
         "^firmware\\.bin$"
       ],
       "board": "X4 Pro",
-      "note": "CrossPlay has no X4 Classic build; this is its X4 Pro build. It runs as an X4 Pro, with the touchscreen; the frontlight is not emulated."
+      "note": "The frontlight is not emulated."
     }
   ]
 }

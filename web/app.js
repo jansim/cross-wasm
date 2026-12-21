@@ -273,6 +273,8 @@ window.addEventListener('drop', (e) => {
 
 const OFFICIAL_API = 'https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/history?model_code=ESP32S3_X4_CLA&lang=en&limit=50';
 const OFFICIAL_PAGE = 'https://eu.xteink.com/pages/firmware';
+// kept as a reference: fillReleases takes it out of the picker on the X4 Pro
+const officialGroup = $('fw-official');
 
 // Values of the CrossPoint and fork entries are their ids in firmwares.json;
 // official Xteink entries are download URLs.
@@ -292,7 +294,7 @@ function updateFwChoice() {
 $('fw-choice').onchange = updateFwChoice;
 
 async function loadOfficialVersions() {
-  const group = $('fw-official');
+  const group = officialGroup;
   try {
     const r = await fetch(OFFICIAL_API);
     const j = await r.json();
@@ -376,9 +378,14 @@ const family = (id) => id.replace(/-x4pro$/, '');
 // The build of firmware `id`'s family for device `b`, if firmwares.json lists one.
 const buildFor = (id, b) => firmwares.find(f => family(f.id) === family(id) && fwBoard(f) === b);
 
-// Fill the "Latest release" group of the picker from firmwares.json: with a
-// Device chosen, only the builds for it (and the official Xteink packages,
-// which are X4 Classic ones, only for the X4 Classic).
+// The version of each firmware's mirrored latest release, by id (from its
+// latest.json), once known; the picker shows it next to the name.
+const versions = {};
+const version = (tag) => tag.replace(/^v(?=\d)/i, '');
+
+// Fill the "Latest release" group of the picker from firmwares.json: only
+// the builds for the chosen Device (and the official Xteink packages, which
+// are X4 Classic ones, only for the X4 Classic).
 function fillReleases() {
   const choice = modelChoice();
   const group = $('fw-releases'), sel = $('fw-choice').value;
@@ -387,11 +394,14 @@ function fillReleases() {
     if (fwBoard(f) !== choice) continue;
     const o = document.createElement('option');
     o.value = f.id;
-    o.textContent = `${f.name} · latest release`;
+    o.textContent = `${f.name}${versions[f.id] ? ' ' + versions[f.id] : ''} · latest release`;
     group.append(o);
   }
-  const official = $('fw-official');
-  official.hidden = official.disabled = choice === X4PRO;
+  // detach the official group on the X4 Pro: Safari still lists a hidden optgroup
+  const official = officialGroup;
+  official.disabled = choice === X4PRO;
+  if (official.disabled) official.remove();
+  else if (!official.isConnected) $('fw-choice').append(official);
   // Emptying the group moved the selection elsewhere (possibly to an
   // official Xteink package), so always set it again: the same entry, or
   // the same firmware's build for this device, or the first release.
@@ -409,6 +419,12 @@ const firmwaresLoaded = (async () => {
     if (Array.isArray(j.firmwares) && j.firmwares.length) firmwares = j.firmwares;
   } catch { /* keep CrossPoint only */ }
   fillReleases();
+  // then label each with the version of its mirrored release
+  await Promise.all(firmwares.map(async (f) => {
+    try { const m = await getJson(`firmware/${f.id}/latest.json`); if (m.tag) versions[f.id] = version(m.tag); }
+    catch { /* not mirrored here */ }
+  }));
+  if (Object.keys(versions).length) fillReleases();
 })();
 
 // The copy of a firmware's latest release deployed with this page: {tag, name, file}.
@@ -455,7 +471,8 @@ async function loadRelease(id = 'crosspoint', tag = 'latest') {
     const data = await getBin(got.file);
     log(`[emulator] loading ${got.name} (${fw.name} ${got.tag}, ${fmtSize(data.byteLength)})\n`);
     if (fw.note) log(`[emulator] note: ${fw.note}\n`);
-    $('latest-info').textContent = `${fw.name} ${got.tag}`;
+    versions[fw.id] = version(got.tag);
+    $('latest-info').textContent = `${fw.name} ${versions[fw.id]}`;
     running = fw.id;
     worker.postMessage({ type: 'load', data, board: fwBoard(fw) }, [data]);
     ok = true;
@@ -595,7 +612,7 @@ $('model').onchange = async () => {
   if (!loaded || choice === board) { modelBefore = $('model').value; return; }
   const same = buildFor(running, choice);
   const next = same ? same.id : (choice === X4PRO ? 'crosspoint-x4pro' : 'crosspoint');
-  log(`[emulator] switching to the ${BOARD_NAMES[choice]}: loading ${firmwareById(next) ? firmwareById(next).name : next}'s ${BOARD_NAMES[choice]} build\n`);
+  log(`[emulator] switching to the ${BOARD_NAMES[choice]}: loading ${firmwareById(next) ? firmwareById(next).name : next}\n`);
   if (await loadRelease(next)) { modelBefore = $('model').value; return; }
   // no build for that device here: stay on the running one
   $('model').value = modelBefore;
