@@ -136,6 +136,14 @@ impl Machine {
                 self.sys.p.cycles = end;
                 break;
             }
+            if self.sys.p.light_sleep {
+                if !self.light_sleep_step(end) {
+                    break;
+                }
+                if self.sys.p.light_sleep {
+                    continue;
+                }
+            }
             let q = QUANTUM;
             let mut all_idle = true;
             for i in 0..2 {
@@ -231,6 +239,49 @@ impl Machine {
             }
         }
         self.sys.p.cycles - start
+    }
+
+    /// Light sleep: the cores are halted (RAM and peripherals keep their state) until an
+    /// enabled wakeup source fires, then `rtc_sleep_start()` sees SLP_WAKEUP in INT_RAW and
+    /// returns. Advances time towards `end`; returns false if the budget ran out asleep.
+    fn light_sleep_step(&mut self, end: u64) -> bool {
+        let p = &mut self.sys.p;
+        let ena = (p.get(0x6000_803C) >> 15) & 0x1_ffff;
+        const GPIO: u32 = 1 << 2;
+        const TIMER: u32 = 1 << 3;
+        let alarm = if ena & TIMER != 0 { p.rtc_alarm_cycle() } else { None };
+        let cause = if ena & GPIO != 0 && p.gpio_wakeup_pending() {
+            GPIO
+        } else if alarm.is_some_and(|t| t <= p.cycles) {
+            TIMER
+        } else if ena & (GPIO | TIMER) == 0 || (ena & GPIO == 0 && alarm.is_none()) {
+            // no source we can deliver: reject the sleep rather than hang
+            p.light_sleep = false;
+            let raw = p.get(0x6000_8044);
+            p.set(0x6000_8044, raw | 2);
+            return true;
+        } else {
+            0
+        };
+        if cause != 0 {
+            p.light_sleep = false;
+            let raw = p.get(0x6000_8044);
+            p.set(0x6000_8044, raw | 1);
+            p.set(0x6000_8130, cause);
+            return true;
+        }
+        let target = alarm.unwrap_or(u64::MAX).min(end).min(p.cycles + CPU_HZ);
+        let skip = target.saturating_sub(p.cycles);
+        p.cycles += skip;
+        self.idle_cycles += skip;
+        for c in self.cpus.iter_mut() {
+            if !c.stalled {
+                c.advance_idle(skip as u32);
+            }
+        }
+        self.sys.p.tick();
+        self.sync_irqs();
+        self.sys.p.cycles < end
     }
 
     /// Set the level of an external GPIO input (buttons are active-low).
