@@ -478,4 +478,4 @@ $('format').onclick = () => {
   }
 };
 $('refresh').onclick = () => worker.postMessage({ type: 'list' });
-$('clear').onclick = () => { consoleEl.textContent = ''; };
+$('clear').onclick = (e) => { e.preventDefault(); consoleEl.textContent = ''; };

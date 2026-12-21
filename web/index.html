@@ -82,10 +82,6 @@
       </div>
       <ul class="files" id="files"><li class="empty">Empty</li></ul>
     </div>
-    <div class="panel grow">
-      <h2>Console <button class="small" id="clear">Clear</button></h2>
-      <pre id="console"></pre>
-    </div>
     <div class="panel keys">
       <h2>Keys</h2>
       <table>
@@ -98,6 +94,11 @@
     </div>
   </section>
 </main>
+
+<details class="panel console-panel" id="console-panel" open>
+  <summary><h2>Console <button class="small" id="clear">Clear</button></h2></summary>
+  <pre id="console"></pre>
+</details>
 
 <div class="dropping" id="dropping">Drop to load</div>
 <div class="toast" id="toast"></div>

@@ -11,7 +11,8 @@
   --ink: #1c1c1c;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; }
+body { min-height: 100vh; }
 body {
   background: var(--bg);
   color: var(--fg);
@@ -141,7 +142,21 @@ button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
   border-radius: 10px;
   padding: 12px 14px;
 }
-.panel.grow { flex: 1; display: flex; flex-direction: column; min-height: 220px; }
+/* Console: full width under the device and side panels, collapsible. */
+.console-panel {
+  width: calc(100% - 40px);
+  max-width: 1100px;
+  margin: 0 auto 20px;
+}
+.console-panel summary { cursor: pointer; list-style: none; }
+.console-panel summary::-webkit-details-marker { display: none; }
+.console-panel summary h2 { margin: 0; }
+.console-panel summary h2::before {
+  content: "▸"; display: inline-block; width: 14px; color: var(--muted);
+  transition: transform .15s;
+}
+.console-panel[open] summary h2::before { transform: rotate(90deg); }
+.console-panel[open] summary { margin-bottom: 8px; }
 .panel h2 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; }
 .note { color: var(--muted); margin: 0 0 8px; font-size: 13px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -151,7 +166,6 @@ button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
 .files li a { color: var(--accent); cursor: pointer; word-break: break-all; }
 .files .empty { color: var(--muted); }
 #console {
-  flex: 1;
   margin: 0;
   overflow: auto;
   background: #1d1d1f;
@@ -162,8 +176,8 @@ button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
   line-height: 1.35;
   white-space: pre-wrap;
   word-break: break-all;
-  min-height: 160px;
-  max-height: 46vh;
+  height: 260px;
+  resize: vertical;
 }
 .keys table { border-collapse: collapse; font-size: 13px; }
 .keys td { padding: 2px 10px 2px 0; }
