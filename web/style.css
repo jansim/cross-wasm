@@ -94,7 +94,7 @@ a.button { text-decoration: none; display: inline-block; }
   user-select: none;
   touch-action: none;
 }
-.btn:active, .btn.down { background: #55555b; transform: translateY(1px); }
+.btn:active, .btn.pressed { background: #55555b; transform: translateY(1px); }
 .btn.side {
   position: absolute;
   right: -14px;
