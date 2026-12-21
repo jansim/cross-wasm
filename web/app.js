@@ -98,7 +98,7 @@ function setLoaded() {
 worker.onmessage = (e) => {
   const m = e.data;
   switch (m.type) {
-    case 'ready': ready = true; break;
+    case 'ready': ready = true; readyWaiters.splice(0).forEach(f => f()); break;
     case 'loaded': setLoaded(); toast('Firmware loaded, booting…'); break;
     case 'frame': lastFrame = m; draw(); break;
     case 'console': log(m.text); break;
@@ -232,36 +232,47 @@ window.addEventListener('drop', (e) => {
     handleFiles(e.dataTransfer.files);
   }
 });
-// ---- official firmware picker (empty state) -----------------------------------
-// Xteink's public API lists the X4 Classic full-flash packages and allows any origin;
-// its CDN only allows xtcloud.xteink.com, so the file itself is offered as a download.
+// ---- firmware picker (empty state) --------------------------------------------
+// CrossPoint's latest release is the default and loads in place (see loadRelease).
+// Xteink's public API lists the official X4 Classic full-flash packages and allows any
+// origin, but its CDN only allows xtcloud.xteink.com, so those are offered as downloads.
 
 const OFFICIAL_API = 'https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/history?model_code=ESP32S3_X4_CLA&lang=en&limit=50';
 const OFFICIAL_PAGE = 'https://eu.xteink.com/pages/firmware';
 
+function updateFwChoice() {
+  const v = $('fw-choice').value, btn = $('latest-hint');
+  const official = v !== 'crosspoint';
+  btn.textContent = official ? 'Download' : 'Load';
+  btn.href = official ? v : '?firmware=latest';
+  $('fw-note').hidden = !official;
+  if (official && v === OFFICIAL_PAGE) btn.target = '_blank'; else btn.removeAttribute('target');
+}
+$('fw-choice').onchange = updateFwChoice;
+
 async function loadOfficialVersions() {
-  const sel = $('official-ver'), dl = $('official-dl');
+  const group = $('fw-official');
   try {
     const r = await fetch(OFFICIAL_API);
     const j = await r.json();
     const items = (j && j.success && j.data && j.data.items || []).filter((i) => i.download_url);
     if (!items.length) throw new Error('no packages');
-    sel.innerHTML = '';
+    group.innerHTML = '';
     for (const i of items) {
       const o = document.createElement('option');
       o.value = i.download_url;
       const mb = i.file_size ? ` · ${(i.file_size / 1048576).toFixed(1)} MB` : '';
-      o.textContent = `${i.version}${i.release_channel && i.release_channel !== 'public' ? ` (${i.release_channel})` : ''}${mb}`;
-      sel.append(o);
+      o.textContent = `Xteink ${i.version}${i.release_channel && i.release_channel !== 'public' ? ` (${i.release_channel})` : ''}${mb}`;
+      group.append(o);
     }
-    sel.disabled = items.length < 2;
-    const pick = () => { dl.href = sel.value; dl.removeAttribute('target'); };
-    sel.onchange = pick;
-    pick();
   } catch {
-    sel.innerHTML = '<option>See xteink.com</option>';
-    dl.href = OFFICIAL_PAGE;
+    group.innerHTML = '';
+    const o = document.createElement('option');
+    o.value = OFFICIAL_PAGE;
+    o.textContent = 'Versions on xteink.com';
+    group.append(o);
   }
+  updateFwChoice();
 }
 loadOfficialVersions();
 
@@ -276,6 +287,88 @@ $('pick-img').onchange = async (e) => {
   const data = await f.arrayBuffer();
   worker.postMessage({ type: 'sdimage', data }, [data]);
 };
+
+// ---- CrossPoint releases -----------------------------------------------------
+
+// Releases attach one app image per device; the X4 Classic build is
+// crosspoint-<version>-x4c.bin. A page can't download it from GitHub: the
+// release files (and the API's asset endpoint, which redirects to them) are
+// served from release-assets.githubusercontent.com without CORS headers, so
+// the browser blocks the response. The Pages deployment therefore keeps a
+// copy of the latest release's build under firmware/, updated on each
+// deploy (see .github/workflows/pages.yml).
+const REPO = 'crosspoint-reader/crosspoint-reader';
+let fetching = false;
+const readyWaiters = [];  // resolved when the worker is ready
+
+async function getJson(url) {
+  const r = await fetch(url, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+}
+
+async function getBin(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.arrayBuffer();
+}
+
+// The copy of the latest release deployed with this page: {tag, name, file}.
+async function mirroredRelease() {
+  let m;
+  try { m = await getJson('firmware/latest.json'); }
+  catch { throw new Error('this deployment has no copy of the latest release'); }
+  return { tag: m.tag, name: m.name, file: 'firmware/' + m.name };
+}
+
+const sameTag = (a, b) => a.replace(/^v/i, '') === b.replace(/^v/i, '');
+
+async function loadRelease(tag = 'latest') {
+  if (fetching) return;
+  fetching = true;
+  const btns = [$('latest'), $('latest-hint')];
+  btns.forEach(b => b.classList.add('busy'));
+  const label = tag === 'latest' ? 'the latest CrossPoint release' : `CrossPoint ${tag}`;
+  toast(`Looking up ${label}…`);
+  try {
+    if (!ready) await new Promise(res => { readyWaiters.push(res); });
+    const got = await mirroredRelease();
+    if (tag !== 'latest' && !sameTag(tag, got.tag)) {
+      throw new Error(`only the latest release (${got.tag}) can be loaded from here`);
+    }
+    toast(`Downloading ${got.name}…`);
+    const data = await getBin(got.file);
+    log(`[emulator] loading ${got.name} (CrossPoint ${got.tag}, ${fmtSize(data.byteLength)})\n`);
+    $('latest-info').textContent = `CrossPoint ${got.tag}`;
+    worker.postMessage({ type: 'load', data }, [data]);
+  } catch (err) {
+    toast(`Could not load ${label}: ${err.message}`, true);
+    log(`[emulator] could not load ${label}: ${err.message}\n` +
+      `[emulator] download it from https://github.com/${REPO}/releases and drop the -x4c.bin here\n`);
+  } finally {
+    fetching = false;
+    btns.forEach(b => b.classList.remove('busy'));
+  }
+}
+
+for (const id of ['latest', 'latest-hint']) {
+  $(id).onclick = (e) => {
+    // an official Xteink version selected: let the link download it
+    if (id === 'latest-hint' && $('fw-choice').value !== 'crosspoint') return;
+    e.preventDefault();
+    // Keep the address shareable: ?firmware=latest boots the latest release.
+    const u = new URL(location.href);
+    u.searchParams.set('firmware', 'latest');
+    history.replaceState(null, '', u);
+    loadRelease('latest');
+  };
+}
+
+// ?firmware=latest or ?firmware=<tag> (e.g. v2.1.0) loads a release on open.
+{
+  const want = new URLSearchParams(location.search).get('firmware');
+  if (want) loadRelease(want);
+}
 
 // ---- buttons -----------------------------------------------------------------
 

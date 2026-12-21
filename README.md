@@ -21,12 +21,21 @@ python3 -m http.server -d web 8000  # any static file server works
 Open <http://localhost:8000> and drop a firmware onto the page. A prebuilt `web/xtemu.wasm` is
 checked in, so you can also serve `web/` without building anything.
 
+* **Latest release:** on the start screen, **Load** with "CrossPoint · latest release" selected (the
+  default), or **Latest release** under the device, to download and boot the X4 Classic build (`crosspoint-<version>-x4c.bin`) of the
+  newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases).
+  Links work too: `?firmware=latest` boots the latest release when the page opens. Browsers
+  can't download release files from GitHub (they are served without CORS headers), so the page
+  loads the copy the Pages deployment keeps in `firmware/` (updated on each deploy); `?firmware=<tag>`
+  works only for that tag. Served locally, `web/firmware/` is empty unless you fill it the way
+  the workflow does; drop the `-x4c.bin` from the releases page instead.
 * **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
 * **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
   [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
-  X3 use an ESP32-C3). The start screen lists the current versions from Xteink's API with a
-  download link; Xteink's CDN doesn't allow other sites to fetch the file, so drop it in after. It powers on only when Power is held for about 2 s, so after loading it,
+  X3 use an ESP32-C3). The start screen's firmware dropdown lists the current versions from
+  Xteink's API; picking one turns **Load** into **Download**, since Xteink's CDN doesn't allow
+  other sites to fetch the file. Drop it in afterwards. It powers on only when Power is held for about 2 s, so after loading it,
   hold P. On a fresh card it opens a factory menu over the language screen; Back closes it.
 * **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
   them to the card root, or drop folders (or use **Add folder**) to copy them with their
@@ -52,7 +61,10 @@ are still written to `<plugin>/events.jsonl`, which you can download from the fi
 ### GitHub Pages
 
 `.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
-to `main`. Set the repository's Pages source to "GitHub Actions" once
+to `main` (or a manual run). Each deploy puts the latest CrossPoint release's X4 Classic build in
+`web/firmware/`; the file is kept in the Actions cache by release tag, so it is only downloaded
+again when a new release is out. A new release reaches the page with the next deploy.
+Set the repository's Pages source to "GitHub Actions" once
 (Settings → Pages → Build and deployment).
 
 ### Command-line runner

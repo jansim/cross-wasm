@@ -24,7 +24,9 @@ function put(bytes) {
   return [p, bytes.length];
 }
 function buf(n) { return new Uint8Array(x.memory.buffer, x.xt_buf_ptr(), n).slice(); }
-function bufText(n) { return dec.decode(buf(n)); }
+// Text in the staging buffer; n defaults to its whole length (e.g. the error
+// message after a call returned -1).
+function bufText(n = x.xt_buf_len()) { return dec.decode(buf(n)); }
 
 async function init() {
   const [wasm, rom] = await Promise.all([
@@ -49,7 +51,7 @@ function load(fw) {
   const r = x.xt_load(p, n, 2048);
   x.xt_free(p, n);
   if (r !== 0) {
-    postMessage({ type: 'error', text: 'Could not load firmware: ' + bufText(200) });
+    postMessage({ type: 'error', text: 'Could not load firmware: ' + bufText() });
     return;
   }
   x.xt_set_time(localUnixTime());
@@ -180,7 +182,7 @@ onmessage = (e) => {
         const [dp, dn] = put(new Uint8Array(f.data));
         const r = x.xt_sd_write(pp, pn, dp, dn);
         x.xt_free(pp, pn); x.xt_free(dp, dn);
-        if (r !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText(200)}` });
+        if (r !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
         else postMessage({ type: 'console', text: `[emulator] copied ${f.path} (${f.data.byteLength} bytes) to SD card\n` });
       }
       // The firmware caches FAT and directory sectors of the mounted card, so
