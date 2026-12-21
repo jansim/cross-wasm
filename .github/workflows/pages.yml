@@ -32,7 +32,7 @@ jobs:
       - name: Build wasm
         run: ./build-web.sh
 
-      # Serve the latest X4 Classic build of CrossPoint and the forks listed
+      # Serve the latest X4 Pro and X4 Classic builds of CrossPoint and the forks listed
       # in web/firmwares.json next to the page: browsers can't download GitHub
       # release assets cross-origin. The releases are looked up on every
       # deploy, but the files are kept in the Actions cache under the set of

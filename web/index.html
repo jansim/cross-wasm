@@ -14,6 +14,14 @@
 
 <main>
   <section class="device-col">
+    <div class="device-bar">
+      <label title="The emulated device: it only runs firmware built for it">Device
+        <select id="model">
+          <option value="1" selected>X4 Pro (touch)</option>
+          <option value="0">X4 Classic</option>
+        </select>
+      </label>
+    </div>
     <div class="device" id="device">
       <button class="btn side power" data-btn="power" title="Power (P)">⏻</button>
       <button class="btn side up" data-btn="up" title="Up / previous page (↑)">▲</button>
@@ -29,7 +37,7 @@
             <p class="fw-row">
               <select id="fw-choice" title="Firmware to load">
                 <optgroup label="Latest release" id="fw-releases">
-                  <option value="crosspoint" selected>CrossPoint · latest release</option>
+                  <option value="crosspoint-x4pro" selected>CrossPoint · latest release</option>
                 </optgroup>
                 <optgroup label="Official Xteink (X4 Classic)" id="fw-official">
                   <option disabled>Loading versions…</option>
@@ -62,13 +70,6 @@
           <option value="2">2×</option>
           <option value="4">4×</option>
           <option value="0">max</option>
-        </select>
-      </label>
-      <label title="Auto: the device the firmware is built for">Device
-        <select id="model">
-          <option value="auto" selected>Auto</option>
-          <option value="0">X4 Classic</option>
-          <option value="1">X4 Pro (touch)</option>
         </select>
       </label>
       <label><input type="checkbox" id="landscape"> Landscape</label>

@@ -36,19 +36,18 @@ let board = X4C;          // the device running (from the worker)
 
 // ---- device model ----------------------------------------------------------------
 
-// The device selector: 'auto' (from the firmware) or a board number.
-// ?device=x4pro / x4c preselects one.
-{
+// The device selector (X4 Pro by default). A device only runs firmware built
+// for it. ?device=x4c / x4pro preselects one.
+const deviceParam = (() => {
   const want = (new URLSearchParams(location.search).get('device') || '').toLowerCase();
-  if (want === 'x4pro' || want === 'pro') $('model').value = String(X4PRO);
-  else if (want === 'x4c' || want === 'classic') $('model').value = String(X4C);
-}
-function modelChoice() {
-  const v = $('model').value;
-  return v === 'auto' ? 'auto' : +v;
-}
+  if (want === 'x4pro' || want === 'pro') return X4PRO;
+  if (want === 'x4c' || want === 'classic') return X4C;
+  return null;
+})();
+if (deviceParam !== null) $('model').value = String(deviceParam);
+function modelChoice() { return +$('model').value; }
 function showBoard() {
-  const b = loaded ? board : modelChoice() === X4PRO ? X4PRO : X4C;
+  const b = loaded ? board : modelChoice();
   document.body.classList.toggle('pro', b === X4PRO);
 }
 showBoard();
@@ -341,6 +340,7 @@ $('pick-img').onchange = async (e) => {
 // under firmware/<id>/, updated on each deploy (see .github/workflows/pages.yml
 // and tools/mirror-firmware.sh).
 const DEFAULT_FIRMWARES = [
+  { id: 'crosspoint-x4pro', name: 'CrossPoint', repo: 'crosspoint-reader/crosspoint-reader', board: 'X4 Pro' },
   { id: 'crosspoint', name: 'CrossPoint', repo: 'crosspoint-reader/crosspoint-reader' },
 ];
 let firmwares = DEFAULT_FIRMWARES;
@@ -363,11 +363,18 @@ const firmwareById = (id) => firmwares.find(f => f.id === id);
 
 // ?firmware= value that loads a firmware's latest release
 let running = 'crosspoint';   // the firmware family last loaded from a release
-const releaseHref = (id) => '?firmware=' + (id === 'crosspoint' ? 'latest' : id);
+const releaseHref = (id) => {
+  const f = firmwareById(id), fam = family(id);
+  return `?device=${f && fwBoard(f) === X4C ? 'x4c' : 'x4pro'}&firmware=${fam === 'crosspoint' ? 'latest' : fam}`;
+};
 
 // The device a release is built for: firmwares.json "board", X4 Classic when unset.
 const fwBoard = (f) => (f.board === 'X4 Pro' ? X4PRO : X4C);
 const BOARD_NAMES = ['X4 Classic', 'X4 Pro'];
+// Builds of one firmware share an id up to a -x4pro suffix (crossink, crossink-x4pro).
+const family = (id) => id.replace(/-x4pro$/, '');
+// The build of firmware `id`'s family for device `b`, if firmwares.json lists one.
+const buildFor = (id, b) => firmwares.find(f => family(f.id) === family(id) && fwBoard(f) === b);
 
 // Fill the "Latest release" group of the picker from firmwares.json: with a
 // Device chosen, only the builds for it (and the official Xteink packages,
@@ -377,16 +384,22 @@ function fillReleases() {
   const group = $('fw-releases'), sel = $('fw-choice').value;
   group.innerHTML = '';
   for (const f of firmwares) {
-    if (choice !== 'auto' && fwBoard(f) !== choice) continue;
+    if (fwBoard(f) !== choice) continue;
     const o = document.createElement('option');
     o.value = f.id;
-    o.textContent = `${f.name} · latest release` + (f.board ? ` (${f.board} build)` : '');
+    o.textContent = `${f.name} · latest release`;
     group.append(o);
   }
   const official = $('fw-official');
   official.hidden = official.disabled = choice === X4PRO;
-  const keep = isRelease(sel) ? [...group.children].some(o => o.value === sel) : !official.disabled;
-  if (!keep) $('fw-choice').value = group.firstElementChild ? group.firstElementChild.value : '';
+  // Emptying the group moved the selection elsewhere (possibly to an
+  // official Xteink package), so always set it again: the same entry, or
+  // the same firmware's build for this device, or the first release.
+  const opts = [...group.children].map(o => o.value);
+  const same = isRelease(sel) && buildFor(sel, choice);
+  const keep = isRelease(sel) ? (opts.includes(sel) ? sel : same && opts.includes(same.id) ? same.id : null)
+    : (!official.disabled ? sel : null);
+  $('fw-choice').value = keep || opts[0] || '';
   updateFwChoice();
 }
 
@@ -417,9 +430,8 @@ async function loadRelease(id = 'crosspoint', tag = 'latest') {
   fetching = true;
   $('latest-hint').classList.add('busy');
   await firmwaresLoaded;
-  // CrossPoint: the build for the chosen Device
-  if (id === 'crosspoint' && modelChoice() === X4PRO && firmwareById('crosspoint-x4pro')) id = 'crosspoint-x4pro';
-  else if (id === 'crosspoint-x4pro' && modelChoice() === X4C) id = 'crosspoint';
+  // the build for the chosen Device, when the firmware has one
+  { const b = buildFor(id, modelChoice()); if (b) id = b.id; }
   const fw = firmwareById(id) || { id, name: id, repo: '' };
   let ok = false;
   const label = tag === 'latest' ? `the latest ${fw.name} release` : `${fw.name} ${tag}`;
@@ -428,9 +440,9 @@ async function loadRelease(id = 'crosspoint', tag = 'latest') {
     if (!firmwareById(id)) throw new Error(`unknown firmware "${id}" (known: ${firmwares.map(f => f.id).join(', ')})`);
     // a device only runs firmware built for it
     const choice = modelChoice();
-    if (choice !== 'auto' && fwBoard(fw) !== choice) {
+    if (fwBoard(fw) !== choice) {
       const e = new Error(`it is built for the ${BOARD_NAMES[fwBoard(fw)]}, not the ${BOARD_NAMES[choice]}; ` +
-        `set Device to ${BOARD_NAMES[fwBoard(fw)]} or Auto to run it`);
+        `set Device to ${BOARD_NAMES[fwBoard(fw)]} to run it`);
       e.wrongBoard = true;
       throw e;
     }
@@ -475,13 +487,18 @@ $('latest-hint').onclick = (e) => {
     (async () => {
       await firmwaresLoaded;
       const [head, tag] = want.split(':');
-      if (head === 'latest') loadRelease('crosspoint');
-      else if (firmwareById(head.toLowerCase())) {
-        const id = head.toLowerCase();
-        $('fw-choice').value = id;
-        updateFwChoice();
-        loadRelease(id, tag || 'latest');
-      } else loadRelease('crosspoint', want);
+      const id = head === 'latest' ? 'crosspoint' : head.toLowerCase();
+      if (!firmwareById(id)) { loadRelease('crosspoint', want); return; }
+      // a link that names no device runs the firmware on a device it is built for
+      if (deviceParam === null && !buildFor(id, modelChoice())) {
+        $('model').value = String(fwBoard(firmwareById(id)));
+        modelBefore = $('model').value;
+        fillReleases();
+        showBoard();
+      }
+      const b = buildFor(id, modelChoice());
+      if (b) { $('fw-choice').value = b.id; updateFwChoice(); }
+      loadRelease(id, head === 'latest' ? 'latest' : tag || 'latest');
     })();
   }
 }
@@ -575,9 +592,8 @@ $('model').onchange = async () => {
   const choice = modelChoice();
   fillReleases();
   showBoard();
-  if (!loaded || choice === 'auto' || choice === board) { modelBefore = $('model').value; return; }
-  const fam = (id) => id.replace(/-x4pro$/, '');
-  const same = firmwares.find(f => fam(f.id) === fam(running) && fwBoard(f) === choice);
+  if (!loaded || choice === board) { modelBefore = $('model').value; return; }
+  const same = buildFor(running, choice);
   const next = same ? same.id : (choice === X4PRO ? 'crosspoint-x4pro' : 'crosspoint');
   log(`[emulator] switching to the ${BOARD_NAMES[choice]}: loading ${firmwareById(next) ? firmwareById(next).name : next}'s ${BOARD_NAMES[choice]} build\n`);
   if (await loadRelease(next)) { modelBefore = $('model').value; return; }

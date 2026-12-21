@@ -21,39 +21,42 @@ python3 -m http.server -d web 8000  # any static file server works
 Open <http://localhost:8000> and drop a firmware onto the page. A prebuilt `web/xtemu.wasm` is
 checked in, so you can also serve `web/` without building anything.
 
+* **Device:** chosen above the device: **X4 Pro** (the default) or **X4 Classic**. A device only
+  runs firmware built for it: the firmware list shows only that device's builds, and a dropped
+  image that names the other board (CrossPoint builds and stock Xteink images do) is refused; one
+  that names neither runs as the chosen device. Changing it while a firmware runs loads the chosen
+  device's build of that firmware (or of CrossPoint, if it has none), and stays on the running one
+  if that build isn't available. `?device=x4pro` / `?device=x4c` preselects it.
 * **Latest release:** on the start screen, **Load** with "CrossPoint · latest release" selected (the
-  default), or **Latest release** under the device, to download and boot the X4 Classic build
-  (`crosspoint-<version>-x4c.bin`), or the X4 Pro build (`-x4pro.bin`) when **Device** is set to
-  X4 Pro, of the newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases).
-  Links work too: `?firmware=latest` boots the latest release when the page opens, and
-  `?device=x4pro&firmware=latest` its X4 Pro build. Browsers
+  default) downloads and boots the newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases)
+  built for the chosen device (`crosspoint-<version>-x4pro.bin` or `-x4c.bin`).
+  Links work too: `?firmware=latest` boots it when the page opens, `?device=x4c&firmware=latest`
+  its X4 Classic build. Browsers
   can't download release files from GitHub (they are served without CORS headers), so the page
   loads the copy the Pages deployment keeps in `firmware/<id>/` (updated on each deploy); `?firmware=<tag>`
   works only for that tag. Served locally, `web/firmware/` is empty unless you fill it with
-  `tools/mirror-firmware.sh` the way the workflow does; drop the `-x4c.bin` or `-x4pro.bin` from the releases page instead.
-* **Forks:** the same dropdown loads the latest release of CrossPoint forks:
-  [CrossInk](https://github.com/uxjulia/CrossInk) (its `firmware-x4-classic-v<version>.bin`),
-  [Witchhunt](https://github.com/jpirnay/witchhunt-reader) (`firmware-x4c.bin`) and
-  [CrossPlay](https://github.com/ma-r-s/crossplay). CrossPlay publishes no X4 Classic build, so this
-  is its X4 Pro build (`crossplay-<tag>-x4pro-full.bin`), which runs as an X4 Pro. Links: `?firmware=crossink`, `?firmware=witchhunt`, `?firmware=crossplay`, or
-  `?firmware=crossink:<tag>` (again only the latest tag). **Latest release** under the device reloads
-  the latest release of whichever of these is running. To add a fork, add it to `web/firmwares.json`
-  (id, name, repository and a regex for its release file). Only ESP32-S3 builds run, so forks that
-  build only for the X4 and X3 (ESP32-C3), such as [Inx](https://github.com/obijuankenobiii/inx), can't be added.
-* **Firmware:** the app image `firmware.bin` from `pio run -e x4c` or `pio run -e x4pro` (in
+  `tools/mirror-firmware.sh` the way the workflow does; drop the `-x4pro.bin` or `-x4c.bin` from the releases page instead.
+* **Forks:** the same dropdown loads the latest release of CrossPoint forks, in the build for the
+  chosen device: [CrossInk](https://github.com/uxjulia/CrossInk) (`firmware-x4-pro-v<version>.bin`,
+  `firmware-x4-classic-v<version>.bin`), [Witchhunt](https://github.com/jpirnay/witchhunt-reader)
+  (`firmware-x4pro.bin`, `firmware-x4c.bin`) and [CrossPlay](https://github.com/ma-r-s/crossplay)
+  (`crossplay-<tag>-x4pro-full.bin`; it publishes no X4 Classic build). Links: `?firmware=crossink`,
+  `?firmware=witchhunt`, `?firmware=crossplay`, or `?firmware=crossink:<tag>` (again only the latest
+  tag); a link without `?device=` switches to a device the firmware is built for. To add a fork,
+  add it to `web/firmwares.json` (id, name, repository, a regex for its release file and its
+  `board`, X4 Classic when unset); its X4 Pro build gets the id with `-x4pro` appended. Only ESP32-S3
+  builds run, so forks that build only for the X4 and X3 (ESP32-C3), such as
+  [Inx](https://github.com/obijuankenobiii/inx), can't be added.
+* **Firmware:** the app image `firmware.bin` from `pio run -e x4pro` or `pio run -e x4c` (in
   `.pio/build/<env>/`), or a full 16 MB flash dump / `firmware.factory.bin`. Dropping a new
   firmware keeps the SD card.
-* **Device:** a device only runs firmware built for it. With **Auto** (the default) the
-  emulated device follows the firmware: CrossPoint builds and stock Xteink images name their
-  board, releases in `web/firmwares.json` carry a `board` (X4 Classic when unset; CrossPlay is
-  X4 Pro only), and an image that names neither runs as an X4 Classic. Choosing X4 Classic or
-  X4 Pro lists only that device's builds and refuses an image that names the other board.
-  Changing it while a firmware for the other device runs loads the chosen device's build of
-  that firmware (or of CrossPoint, if it has none), and stays on the running one if that
-  build isn't available.
+* **Waking up:** the emulated device always has a USB host attached (for the console). CrossInk's
+  X4 Pro build takes a power-on with USB attached for a charger being plugged in and goes back to
+  sleep, as the real device does, so when a firmware sleeps within 3 s of switching on, before any
+  input, the emulator holds Power for 1.5 s once to switch it on.
 * **X4 Pro:** click or drag on the screen to touch it (single touch, a GT911 controller), and use
   **Home** under the screen for the capacitive Home key. The two side keys are the page keys.
-  Only the CrossPoint X4 Pro build has been tried; stock Xteink X4 Pro firmware is untested.
+  CrossPoint, CrossInk, Witchhunt and CrossPlay X4 Pro builds have been tried; stock Xteink X4 Pro firmware is untested.
 * **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
   [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
   X3 use an ESP32-C3). The start screen's firmware dropdown lists the current versions from
