@@ -27,20 +27,17 @@ checked in, so you can also serve `web/` without building anything.
   that names neither runs as the chosen device. Changing it while a firmware runs loads the chosen
   device's build of that firmware (or of CrossPoint, if it has none), and stays on the running one
   if that build isn't available. `?device=x4c` / `?device=x4pro` preselects it.
-* **Latest release:** on the start screen, **Load** with "CrossPoint · latest release" selected (the
-  default) downloads and boots the newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases)
-  built for the chosen device (`crosspoint-<version>-x4c.bin` or `-x4pro.bin`).
-  Links work too: `?firmware=latest` boots it when the page opens, `?device=x4pro&firmware=latest`
-  its X4 Pro build. Browsers
+* **Latest release:** on the start screen, **Load** with "CrossPoint <version> · latest release"
+  selected (the default) downloads and boots the newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases)
+  for the chosen device. Each entry shows the version of the release the deployment holds.
+  Links work too: `?firmware=latest` boots it when the page opens. Browsers
   can't download release files from GitHub (they are served without CORS headers), so the page
   loads the copy the Pages deployment keeps in `firmware/<id>/` (updated on each deploy); `?firmware=<tag>`
   works only for that tag. Served locally, `web/firmware/` is empty unless you fill it with
-  `tools/mirror-firmware.sh` the way the workflow does; drop the `-x4pro.bin` or `-x4c.bin` from the releases page instead.
-* **Forks:** the same dropdown loads the latest release of CrossPoint forks, in the build for the
-  chosen device: [CrossInk](https://github.com/uxjulia/CrossInk) (`firmware-x4-pro-v<version>.bin`,
-  `firmware-x4-classic-v<version>.bin`), [Witchhunt](https://github.com/jpirnay/witchhunt-reader)
-  (`firmware-x4pro.bin`, `firmware-x4c.bin`) and [CrossPlay](https://github.com/ma-r-s/crossplay)
-  (`crossplay-<tag>-x4pro-full.bin`; it publishes no X4 Classic build). Links: `?firmware=crossink`,
+  `tools/mirror-firmware.sh` the way the workflow does; drop the device's `.bin` from the releases page instead.
+* **Forks:** the same dropdown loads the latest release of CrossPoint forks for the chosen device:
+  [CrossInk](https://github.com/uxjulia/CrossInk), [Witchhunt](https://github.com/jpirnay/witchhunt-reader)
+  and, on the X4 Pro only, [CrossPlay](https://github.com/ma-r-s/crossplay). Links: `?firmware=crossink`,
   `?firmware=witchhunt`, `?firmware=crossplay`, or `?firmware=crossink:<tag>` (again only the latest
   tag); a link without `?device=` switches to a device the firmware is built for. To add a fork,
   add it to `web/firmwares.json` (id, name, repository, a regex for its release file and its
