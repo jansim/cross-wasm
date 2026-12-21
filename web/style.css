@@ -99,9 +99,10 @@ a.button { text-decoration: none; display: inline-block; }
   touch-action: none;
 }
 .btn:active, .btn.pressed { background: #55555b; transform: translateY(1px); }
-/* Side keys as on the X4 Classic: Power on the top edge near the right
-   corner, and a page key at the top of each long edge (Up on the left,
-   Down on the right). */
+/* Side keys: Power on the top edge near the right corner, and a page key
+   on each long edge (Up on the left, Down on the right). On the X4 Classic
+   the page keys sit about 30% down the screen, where the firmware draws its
+   Up / Down hints. */
 .btn.side {
   position: absolute;
   min-width: 0;
@@ -112,6 +113,8 @@ a.button { text-decoration: none; display: inline-block; }
 }
 .btn.side.up { left: -14px; top: 48px; border-radius: 6px 0 0 6px; }
 .btn.side.down { right: -14px; top: 48px; border-radius: 0 6px 6px 0; }
+body:not(.pro) .device:not(.landscape) .btn.side.up,
+body:not(.pro) .device:not(.landscape) .btn.side.down { top: 166px; }
 .btn.side.power {
   top: -12px; right: 48px;
   width: 44px; height: 12px;
