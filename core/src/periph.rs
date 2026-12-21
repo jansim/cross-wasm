@@ -72,6 +72,8 @@ pub struct Periph {
     pub i2c: crate::i2c::I2cBus,
     pub rng: u64,
     pub sleep_req: bool,
+    /// In light sleep: both cores halted until a wakeup source fires.
+    pub light_sleep: bool,
     pub flash_chip: crate::flash::FlashChip,
 }
 
@@ -114,6 +116,7 @@ impl Periph {
             i2c: crate::i2c::I2cBus::new(),
             rng: 0x1234_5678_9abc_def1,
             sleep_req: false,
+            light_sleep: false,
             flash_chip: Default::default(),
         };
         p.init_regs();
@@ -348,6 +351,27 @@ impl Periph {
         }
     }
 
+    /// CPU cycle at which the RTC main timer alarm (SLP_TIMER0/1) fires, if armed.
+    pub fn rtc_alarm_cycle(&self) -> Option<u64> {
+        let hi = self.get(0x6000_8008);
+        if hi & (1 << 16) == 0 {
+            return None;
+        }
+        let target = self.get(0x6000_8004) as u64 | ((hi as u64 & 0xffff) << 32);
+        // the RTC time counter (TIME_LOW0/HIGH0) runs at 136 kHz
+        Some(((target as u128 * CPU_HZ as u128 + 135_999) / 136_000) as u64)
+    }
+
+    /// A pin armed as a light-sleep wakeup source (GPIO_PINn.WAKEUP_ENABLE) is at its level.
+    pub fn gpio_wakeup_pending(&self) -> bool {
+        let lvl = self.gpio_in();
+        (0..49u32).any(|pin| {
+            let cfg = self.get(0x6000_4074 + 4 * pin);
+            let high = lvl & (1u64 << pin) != 0;
+            cfg & (1 << 10) != 0 && matches!(((cfg >> 7) & 7, high), (4, false) | (5, true))
+        })
+    }
+
     /// Cycles until the next timer event (for idle fast-forward).
     pub fn cycles_to_next_event(&self) -> u64 {
         let mut best = u64::MAX;
@@ -447,6 +471,8 @@ pub fn read(sys: &mut Sys, core: usize, a: u32) -> u32 {
             // SENS (SAR ADC): conversions complete instantly with a mid-scale value
             0x80C | 0x830 => (p.get(a) & !0x1_ffff) | (1 << 16) | 2048,
             0x89C => p.get(a) | (1 << 31),
+            // SAR_TSENS_CTRL: temperature sensor reading always ready, about 25 °C
+            0x850 => (p.get(a) & !0x1ff) | (1 << 8) | 104,
             _ => p.get(a),
         },
         // I2C analog master (regi2c): pretend calibration done
@@ -649,10 +675,20 @@ pub fn write(sys: &mut Sys, core: usize, a: u32, v: u32) {
                 0x0C => {
                     p.set(a, v & !(1 << 31));
                 }
+                0x4C => {
+                    // INT_CLR clears INT_RAW
+                    let raw = p.get(0x6000_8044);
+                    p.set(0x6000_8044, raw & !v);
+                }
                 0x18 => {
-                    // STATE0: SLEEP_EN bit31 -> deep/light sleep request
+                    // STATE0: SLEEP_EN bit31 -> sleep request; DIG_PWC.DG_WRAP_PD_EN
+                    // (powering the digital domain down) makes it deep sleep
                     if v & (1 << 31) != 0 {
-                        p.sleep_req = true;
+                        if p.get(0x6000_8090) & (1 << 31) != 0 {
+                            p.sleep_req = true;
+                        } else {
+                            p.light_sleep = true;
+                        }
                     }
                     p.set(a, v & !(1 << 31));
                 }
