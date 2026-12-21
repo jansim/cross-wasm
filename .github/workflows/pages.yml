@@ -4,9 +4,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # Redeploy daily so the mirrored CrossPoint release stays current.
-  schedule:
-    - cron: '17 4 * * *'
 
 permissions:
   contents: read
@@ -35,24 +32,54 @@ jobs:
       - name: Build wasm
         run: ./build-web.sh
 
-      # Serve the latest CrossPoint X4 Classic build next to the page, so
-      # "Latest release" works even where the browser cannot download
-      # GitHub release assets cross-origin.
-      - name: Mirror latest CrossPoint release
+      # Serve the latest CrossPoint X4 Classic build next to the page:
+      # browsers can't download GitHub release assets cross-origin. It is
+      # looked up on every deploy, but kept in the Actions cache under its
+      # tag and file name, so it is only downloaded when a new release is out.
+      - name: Find latest CrossPoint release
+        id: release
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repo=crosspoint-reader/crosspoint-reader
-          rel=$(gh api "repos/$repo/releases/latest")
+          rel=$(gh api repos/crosspoint-reader/crosspoint-reader/releases/latest)
           tag=$(jq -r .tag_name <<<"$rel")
           name=$(jq -r '[.assets[].name | select(test("^crosspoint-.*-x4c\\.bin$"))][0] // empty' <<<"$rel")
           test -n "$name"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached CrossPoint release
+        id: cache
+        if: steps.release.outcome == 'success'
+        uses: actions/cache@v4
+        with:
+          path: web/firmware/${{ steps.release.outputs.name }}
+          key: crosspoint-${{ steps.release.outputs.tag }}-${{ steps.release.outputs.name }}
+
+      - name: Download CrossPoint release
+        if: steps.release.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          NAME: ${{ steps.release.outputs.name }}
+        run: |
           mkdir -p web/firmware
-          gh release download "$tag" --repo "$repo" --pattern "$name" --dir web/firmware
-          jq -n --arg tag "$tag" --arg name "$name" '{tag: $tag, name: $name}' > web/firmware/latest.json
-          cat web/firmware/latest.json
+          gh release download "$TAG" --repo crosspoint-reader/crosspoint-reader \
+            --pattern "$NAME" --dir web/firmware --clobber
+
+      - name: Describe mirrored release
+        if: steps.release.outcome == 'success'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          NAME: ${{ steps.release.outputs.name }}
+        run: |
+          if [ -f "web/firmware/$NAME" ]; then
+            jq -n --arg tag "$TAG" --arg name "$NAME" '{tag: $tag, name: $name}' > web/firmware/latest.json
+            cat web/firmware/latest.json
+          fi
 
       - uses: actions/configure-pages@v5
 

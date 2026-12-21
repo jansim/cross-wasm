@@ -251,8 +251,8 @@ $('pick-img').onchange = async (e) => {
 // release files (and the API's asset endpoint, which redirects to them) are
 // served from release-assets.githubusercontent.com without CORS headers, so
 // the browser blocks the response. The Pages deployment therefore keeps a
-// copy of the latest release's build under firmware/, refreshed daily
-// (see .github/workflows/pages.yml).
+// copy of the latest release's build under firmware/, updated on each
+// deploy (see .github/workflows/pages.yml).
 const REPO = 'crosspoint-reader/crosspoint-reader';
 let fetching = false;
 const readyWaiters = [];  // resolved when the worker is ready
