@@ -4,7 +4,8 @@
 //! Single touch plus the capacitive Home key ("HaveKey", status bit 4). The
 //! host's pointer events are queued as report frames; a frame is loaded into
 //! the status/point registers once the firmware has cleared the previous one
-//! (it writes 0 to 0x814E after each read), at most one per scan period. INT
+//! (it writes 0 to 0x814E after each read), at most one per scan period; the
+//! last one repeats every scan while the screen or key is touched. INT
 //! is held low while a loaded frame is pending, so a CHANGE interrupt fires on
 //! each new report.
 
@@ -177,13 +178,24 @@ impl Gt911 {
         self.last = f;
     }
 
+    /// A contact or the Home key is held.
+    fn held(&self) -> bool {
+        self.last.point.is_some() || self.last.home
+    }
+
     /// Load the next report once the previous one was consumed. Returns true
     /// when INT changed.
     pub fn tick(&mut self, now: u64) -> bool {
         if !self.present() || self.reg(STATUS) & 0x80 != 0 || now < self.next_frame_at {
             return false;
         }
-        let Some(f) = self.pending.pop_front() else { return false };
+        // while a finger or the Home key is down, the last report repeats
+        // every scan: the stock firmware takes silence for a lift
+        let f = match self.pending.pop_front() {
+            Some(f) => f,
+            None if self.held() => self.last,
+            None => return false,
+        };
         let mut status = 0x80 | if f.home { 0x10 } else { 0 };
         let mut rec = [0u8; 8];
         if let Some((x, y)) = f.point {
@@ -203,7 +215,7 @@ impl Gt911 {
 
     /// Cycles until `tick` may load a queued report.
     pub fn cycles_to_event(&self, now: u64) -> Option<u64> {
-        if self.pending.is_empty() || !self.present() || self.reg(STATUS) & 0x80 != 0 {
+        if (self.pending.is_empty() && !self.held()) || !self.present() || self.reg(STATUS) & 0x80 != 0 {
             None
         } else {
             Some(self.next_frame_at.saturating_sub(now).max(1))
@@ -277,6 +289,25 @@ mod tests {
         assert!(t.tick(SCAN));
         assert_eq!(read(&mut t, 0x814E, 1)[0], 0x80);
         clear(&mut t);
+        assert!(!t.tick(10 * SCAN));
+    }
+
+    #[test]
+    fn held_contact_repeats() {
+        let mut t = on();
+        t.set_input(Some((700, 100)), false);
+        assert!(t.tick(0));
+        clear(&mut t);
+        assert_eq!(t.cycles_to_event(0), Some(SCAN));
+        assert!(!t.tick(SCAN - 1));
+        assert!(t.tick(SCAN));
+        assert_eq!(read(&mut t, 0x814E, 1)[0], 0x81);
+        clear(&mut t);
+        t.set_input(None, false);
+        assert!(t.tick(2 * SCAN));
+        assert_eq!(read(&mut t, 0x814E, 1)[0], 0x80);
+        clear(&mut t);
+        assert_eq!(t.cycles_to_event(2 * SCAN), None);
         assert!(!t.tick(10 * SCAN));
     }
 

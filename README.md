@@ -49,12 +49,13 @@ checked in, so you can also serve `web/` without building anything.
   firmware keeps the SD card.
 * **X4 Pro:** click or drag on the screen to touch it (single touch, a GT911 controller), and use
   **Home** under the screen for the capacitive Home key. The two side keys are the page keys.
-  CrossPoint, CrossInk, Witchhunt and CrossPlay X4 Pro builds have been tried; stock Xteink X4 Pro firmware is untested.
-* **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
+  CrossPoint, CrossInk, Witchhunt, CrossPlay and stock Xteink X4 Pro builds have been tried.
+* **Stock Xteink firmware** also runs: use the X4 Classic or X4 Pro "full package" `.bin` from
   [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
-  X3 use an ESP32-C3). The start screen's firmware dropdown lists the current versions from
+  X3 use an ESP32-C3). The start screen's firmware dropdown lists the chosen device's current versions from
   Xteink's API; picking one turns **Load** into **Download**, since Xteink's CDN doesn't allow
-  other sites to fetch the file. Drop it in afterwards. Its first-run setup (a factory menu
+  other sites to fetch the file. Drop it in afterwards. On the X4 Pro, tap outside the factory
+  menu to close it and pick a language to finish the first-run setup. The X4 Classic's (a factory menu
   over the language screen, then Bluetooth pairing) ends on a QR code that never finishes: there
   is no Bluetooth radio. While the setup is pending the page shows a **Skip setup** button above
   the device: it marks the setup as done in the firmware's settings (NVS), in English unless a

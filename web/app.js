@@ -269,13 +269,14 @@ window.addEventListener('drop', (e) => {
 });
 // ---- firmware picker (empty state) --------------------------------------------
 // CrossPoint's latest release is the default and loads in place (see loadRelease).
-// Xteink's public API lists the official X4 Classic full-flash packages and allows any
+// Xteink's public API lists the official full-flash packages of each device and allows any
 // origin, but its CDN only allows xtcloud.xteink.com, so those are offered as downloads.
 
-const OFFICIAL_API = 'https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/history?model_code=ESP32S3_X4_CLA&lang=en&limit=50';
+const OFFICIAL_API = 'https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/history?lang=en&limit=50&model_code=';
+const OFFICIAL_MODELS = { [X4C]: 'ESP32S3_X4_CLA', [X4PRO]: 'ESP32S3_X4_TL' };
 const OFFICIAL_PAGE = 'https://eu.xteink.com/pages/firmware';
-// kept as a reference: fillReleases takes it out of the picker on the X4 Pro
-const officialGroup = $('fw-official');
+// Options of the "Official Xteink" group by device, once looked up.
+const officialVersions = {};
 
 // Values of the CrossPoint and fork entries are their ids in firmwares.json;
 // official Xteink entries are download URLs.
@@ -294,31 +295,38 @@ function updateFwChoice() {
 }
 $('fw-choice').onchange = updateFwChoice;
 
-async function loadOfficialVersions() {
-  const group = officialGroup;
+// Show the chosen device's official packages, looking them up the first time.
+function fillOfficial() {
+  const choice = modelChoice();
+  const items = officialVersions[choice];
+  $('fw-official').replaceChildren(...(items || [{ text: 'Loading versions…' }]).map((i) => {
+    const o = document.createElement('option');
+    o.textContent = i.text;
+    if (i.url) o.value = i.url; else o.disabled = true;
+    return o;
+  }));
+  if (!items) loadOfficialVersions(choice);
+}
+
+const officialLookups = new Set();  // devices being looked up
+async function loadOfficialVersions(device) {
+  if (officialLookups.has(device)) return;
+  officialLookups.add(device);
   try {
-    const r = await fetch(OFFICIAL_API);
+    const r = await fetch(OFFICIAL_API + OFFICIAL_MODELS[device]);
     const j = await r.json();
     const items = (j && j.success && j.data && j.data.items || []).filter((i) => i.download_url);
     if (!items.length) throw new Error('no packages');
-    group.innerHTML = '';
-    for (const i of items) {
-      const o = document.createElement('option');
-      o.value = i.download_url;
+    officialVersions[device] = items.map((i) => {
       const mb = i.file_size ? ` · ${(i.file_size / 1048576).toFixed(1)} MB` : '';
-      o.textContent = `Xteink ${i.version}${i.release_channel && i.release_channel !== 'public' ? ` (${i.release_channel})` : ''}${mb}`;
-      group.append(o);
-    }
+      const channel = i.release_channel && i.release_channel !== 'public' ? ` (${i.release_channel})` : '';
+      return { url: i.download_url, text: `Xteink ${i.version}${channel}${mb}` };
+    });
   } catch {
-    group.innerHTML = '';
-    const o = document.createElement('option');
-    o.value = OFFICIAL_PAGE;
-    o.textContent = 'Versions on xteink.com';
-    group.append(o);
+    officialVersions[device] = [{ url: OFFICIAL_PAGE, text: 'Versions on xteink.com' }];
   }
-  updateFwChoice();
+  if (modelChoice() === device) fillReleases();
 }
-loadOfficialVersions();
 
 $('pick-fw').onchange = (e) => { handleFiles(e.target.files); e.target.value = ''; };
 $('pick-sd').onchange = (e) => { handleFiles(e.target.files, true); e.target.value = ''; };
@@ -385,8 +393,7 @@ const versions = {};
 const version = (tag) => tag.replace(/^v(?=\d)/i, '');
 
 // Fill the "Latest release" group of the picker from firmwares.json: only
-// the builds for the chosen Device (and the official Xteink packages, which
-// are X4 Classic ones, only for the X4 Classic).
+// the builds for the chosen Device, and that device's official Xteink packages.
 function fillReleases() {
   const choice = modelChoice();
   const group = $('fw-releases'), sel = $('fw-choice').value;
@@ -398,18 +405,14 @@ function fillReleases() {
     o.textContent = `${f.name}${versions[f.id] ? ' ' + versions[f.id] : ''} · latest release`;
     group.append(o);
   }
-  // detach the official group on the X4 Pro: Safari still lists a hidden optgroup
-  const official = officialGroup;
-  official.disabled = choice === X4PRO;
-  if (official.disabled) official.remove();
-  else if (!official.isConnected) $('fw-choice').append(official);
-  // Emptying the group moved the selection elsewhere (possibly to an
-  // official Xteink package), so always set it again: the same entry, or
-  // the same firmware's build for this device, or the first release.
+  fillOfficial();
+  // Refilling the groups moved the selection elsewhere, so always set it
+  // again: the same entry, or the same firmware's build for this device, or
+  // the first release.
   const opts = [...group.children].map(o => o.value);
   const same = isRelease(sel) && buildFor(sel, choice);
-  const keep = isRelease(sel) ? (opts.includes(sel) ? sel : same && opts.includes(same.id) ? same.id : null)
-    : (!official.disabled ? sel : null);
+  const official = [...$('fw-official').children].some(o => !o.disabled && o.value === sel);
+  const keep = opts.includes(sel) || official ? sel : same && opts.includes(same.id) ? same.id : null;
   $('fw-choice').value = keep || opts[0] || '';
   updateFwChoice();
 }

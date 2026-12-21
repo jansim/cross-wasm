@@ -177,6 +177,14 @@ impl Panel {
 
     fn bitbang_gpio(&mut self, levels: u64, changed: u64, en: u64, cs: u64, dc: u64, now: u64) {
         let (sclk, sda) = (self.pin(self.pins.sclk), self.pin(self.pins.mosi));
+        // SCLK not driven as a GPIO: SPI2 has the bus (stock firmware reads VER
+        // that way), and its replies must not be shifted out here
+        if en & sclk == 0 {
+            self.bb_bits = 0;
+            self.bb_read = None;
+            self.sda_out = None;
+            return;
+        }
         if levels & cs != 0 {
             if changed & cs != 0 {
                 self.bb_bits = 0;
