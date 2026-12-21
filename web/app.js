@@ -141,32 +141,75 @@ worker.onerror = (e) => toast('Worker error: ' + e.message, true);
 
 // ---- files -------------------------------------------------------------------
 
+// Folders whose top level holds one of these are CrossPoint SD-card plugins.
+const PLUGIN_MARKERS = ['manifest.json', 'plugin.js', 'device.json'];
+const JUNK = /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini|\._[^/]*)$|(^|\/)__MACOSX\//;
+
+// Read a dropped FileSystemEntry tree into [{rel, file}] (rel uses '/').
+async function readEntry(entry, prefix, out) {
+  if (entry.isFile) {
+    const file = await new Promise((res, rej) => entry.file(res, rej));
+    out.push({ rel: prefix + entry.name, file });
+  } else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const e of batch) await readEntry(e, prefix + entry.name + '/', out);
+    }
+  }
+}
+
+// Where each item goes on the card: loose files to the root, folders keep
+// their structure, and plugin folders go under /plugins/.
+function cardPaths(items) {
+  const tops = new Map();
+  for (const it of items) {
+    const i = it.rel.indexOf('/');
+    if (i < 0) continue;
+    const top = it.rel.slice(0, i);
+    if (PLUGIN_MARKERS.includes(it.rel.slice(i + 1))) tops.set(top, true);
+    else if (!tops.has(top)) tops.set(top, false);
+  }
+  const plugins = [...tops].filter(([, p]) => p).map(([t]) => t);
+  const mapped = items.map(it => {
+    const top = it.rel.split('/')[0];
+    return { path: (tops.get(top) ? '/plugins/' : '/') + it.rel, file: it.file };
+  });
+  return { mapped, plugins };
+}
+
 async function handleFiles(list, forceSd = false) {
-  const files = [...list];
-  if (!files.length) return;
+  // list: File objects, or {rel, file} items from a folder drop/picker
+  const items = [...list]
+    .map(f => (f instanceof File ? { rel: f.webkitRelativePath || f.name, file: f } : f))
+    .filter(it => !JUNK.test(it.rel));
+  if (!items.length) return;
   if (!ready) { toast('Still starting, try again in a moment.', true); return; }
-  const fw = forceSd ? null : files.find(f => /\.bin$/i.test(f.name));
-  const img = forceSd ? null : files.find(f => /\.(img|iso)$/i.test(f.name));
+  const loose = forceSd ? [] : items.filter(it => !it.rel.includes('/'));
+  const fw = loose.find(it => /\.bin$/i.test(it.rel));
+  const img = loose.find(it => /\.(img|iso)$/i.test(it.rel));
   if (fw) {
-    const data = await fw.arrayBuffer();
+    const data = await fw.file.arrayBuffer();
     worker.postMessage({ type: 'load', data }, [data]);
-    log(`[emulator] loading ${fw.name} (${fmtSize(fw.size)})\n`);
+    log(`[emulator] loading ${fw.rel} (${fmtSize(fw.file.size)})\n`);
   }
   if (img) {
-    const data = await img.arrayBuffer();
+    const data = await img.file.arrayBuffer();
     worker.postMessage({ type: 'sdimage', data }, [data]);
   }
-  const rest = files.filter(f => f !== fw && f !== img);
-  if (rest.length) {
-    if (!loaded && !fw) { toast('Load a firmware .bin first, then add files.', true); return; }
-    const out = [];
-    for (const f of rest) {
-      const path = '/' + (f.webkitRelativePath || f.name);
-      out.push({ path, data: await f.arrayBuffer() });
-    }
-    worker.postMessage({ type: 'files', files: out }, out.map(f => f.data));
-    toast(`Copied ${rest.length} file${rest.length > 1 ? 's' : ''} to the SD card, restarting`);
-  }
+  const rest = items.filter(it => it !== fw && it !== img);
+  if (!rest.length) return;
+  if (!loaded && !fw) { toast('Load a firmware .bin first, then add files.', true); return; }
+  const { mapped, plugins } = cardPaths(rest);
+  const out = [];
+  for (const m of mapped) out.push({ path: m.path, data: await m.file.arrayBuffer() });
+  worker.postMessage({ type: 'files', files: out }, out.map(f => f.data));
+  const what = plugins.length
+    ? `plugin${plugins.length > 1 ? 's' : ''} ${plugins.join(', ')} to /plugins/`
+    : `${out.length} file${out.length > 1 ? 's' : ''} to the SD card`;
+  toast(`Copied ${what}, restarting`);
+  if (plugins.length) log('[emulator] enable plugins in Settings → Connectivity → Plugins, then open Home → Plugins\n');
 }
 
 let dragDepth = 0;
@@ -177,10 +220,21 @@ window.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   $('dropping').classList.remove('on');
-  handleFiles(e.dataTransfer.files);
+  const entries = [...(e.dataTransfer.items || [])]
+    .map(i => (i.kind === 'file' && i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+  if (entries.length && entries.every(Boolean) && entries.some(en => en.isDirectory)) {
+    (async () => {
+      const items = [];
+      for (const en of entries) await readEntry(en, '', items);
+      handleFiles(items);
+    })().catch(err => toast('Could not read the dropped folder: ' + err.message, true));
+  } else {
+    handleFiles(e.dataTransfer.files);
+  }
 });
 $('pick-fw').onchange = (e) => { handleFiles(e.target.files); e.target.value = ''; };
 $('pick-sd').onchange = (e) => { handleFiles(e.target.files, true); e.target.value = ''; };
+$('pick-dir').onchange = (e) => { handleFiles(e.target.files, true); e.target.value = ''; };
 $('pick-img').onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = '';

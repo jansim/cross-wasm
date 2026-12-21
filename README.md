@@ -23,8 +23,9 @@ checked in, so you can also serve `web/` without building anything.
 
 * **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
-* **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs (or any other files) to
-  copy them to the card root. The device then restarts, as if the card had been swapped, because
+* **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
+  them to the card root, or drop folders (or use **Add folder**) to copy them with their
+  structure. The device then restarts, as if the card had been swapped, because
   the firmware caches the mounted card's FAT. Drop a `.img` to insert a whole card image.
   Click a file in the list to download it, for example to inspect the firmware's cache files.
 * **Keys:** arrows = Left/Right and the Up/Down side buttons, Enter = Confirm,
@@ -32,6 +33,16 @@ checked in, so you can also serve `web/` without building anything.
 * **Console:** the firmware's serial log (USB-serial-JTAG and UART0).
 * **Speed:** runs paced to real time; 2×, 4× and "max" are available. Idle time (the firmware
   waiting for input or the panel) is skipped, so an idle device costs almost no CPU.
+
+### Developing SD-card plugins
+
+Drop a plugin folder, one containing `manifest.json`, `plugin.js` or `device.json`, and it is
+copied to `/plugins/<name>/`. Dropping it again replaces the files. Then turn on
+**Settings → Connectivity → Plugins** (the setting survives restarts) and open
+**Home → Plugins**. Listing, `README.md` display and `device.json` parsing work, and errors
+appear in the console (`[PCAT]`). Anything that needs Wi-Fi does not work: catalog browsing and
+sign-in, `plugin.js` in the device's web UI, the job queue and event delivery. Queued events
+are still written to `<plugin>/events.jsonl`, which you can download from the file list.
 
 ### GitHub Pages
 

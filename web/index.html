@@ -54,10 +54,12 @@
   <section class="side-col">
     <div class="panel">
       <h2>SD card</h2>
-      <p class="note">Drop books or other files anywhere on the page to copy them to the card root (the device restarts, as if the card had been swapped).
+      <p class="note">Drop books, files or folders anywhere on the page to copy them to the card (the device restarts, as if the card had been swapped).
+        Folders keep their structure; a plugin folder (with <code>manifest.json</code>, <code>plugin.js</code> or <code>device.json</code>) goes to <code>/plugins/</code>.
         Drop a <code>.img</code> to insert a whole card image.</p>
       <div class="row">
         <label class="button">Add files<input type="file" id="pick-sd" multiple hidden></label>
+        <label class="button">Add folder<input type="file" id="pick-dir" webkitdirectory hidden></label>
         <label class="button">Card image<input type="file" id="pick-img" accept=".img,.bin,.iso" hidden></label>
         <button id="format" disabled>Blank card</button>
         <button id="refresh" disabled>Refresh</button>
