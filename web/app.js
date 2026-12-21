@@ -105,7 +105,7 @@ worker.onmessage = (e) => {
     case 'error': toast(m.text, true); log('[emulator] ' + m.text + '\n'); break;
     case 'stats':
       $('stats').textContent =
-        `${m.status} · ${m.emu.toFixed(1)} s emulated · ${m.ratio.toFixed(2)}× real time · ` +
+        `${m.status} · ${m.ratio.toFixed(2)}× real time · ` +
         `${m.mips.toFixed(0)} MIPS · ${m.frames} refreshes` + (m.restarts ? ` · ${m.restarts} restarts` : '');
       break;
     case 'files': {
@@ -309,7 +309,6 @@ const DEFAULT_FIRMWARES = [
   { id: 'crosspoint', name: 'CrossPoint', repo: 'crosspoint-reader/crosspoint-reader' },
 ];
 let firmwares = DEFAULT_FIRMWARES;
-let running = 'crosspoint';   // the firmware family the Latest release button loads
 let fetching = false;
 const readyWaiters = [];  // resolved when the worker is ready
 
@@ -364,8 +363,7 @@ const sameTag = (a, b) => a.replace(/^v/i, '') === b.replace(/^v/i, '');
 async function loadRelease(id = 'crosspoint', tag = 'latest') {
   if (fetching) return;
   fetching = true;
-  const btns = [$('latest'), $('latest-hint')];
-  btns.forEach(b => b.classList.add('busy'));
+  $('latest-hint').classList.add('busy');
   await firmwaresLoaded;
   const fw = firmwareById(id) || { id, name: id, repo: '' };
   const label = tag === 'latest' ? `the latest ${fw.name} release` : `${fw.name} ${tag}`;
@@ -382,9 +380,6 @@ async function loadRelease(id = 'crosspoint', tag = 'latest') {
     log(`[emulator] loading ${got.name} (${fw.name} ${got.tag}, ${fmtSize(data.byteLength)})\n`);
     if (fw.note) log(`[emulator] note: ${fw.note}\n`);
     $('latest-info').textContent = `${fw.name} ${got.tag}`;
-    running = fw.id;
-    $('latest').href = releaseHref(fw.id);
-    $('latest').title = `Download and boot the latest ${fw.name} release`;
     worker.postMessage({ type: 'load', data }, [data]);
   } catch (err) {
     toast(`Could not load ${label}: ${err.message}`, true);
@@ -392,20 +387,18 @@ async function loadRelease(id = 'crosspoint', tag = 'latest') {
       (fw.repo ? `[emulator] download it from https://github.com/${fw.repo}/releases and drop the .bin here\n` : ''));
   } finally {
     fetching = false;
-    btns.forEach(b => b.classList.remove('busy'));
+    $('latest-hint').classList.remove('busy');
   }
 }
 
-for (const id of ['latest', 'latest-hint']) {
-  $(id).onclick = (e) => {
-    const choice = $('fw-choice').value;
-    // an official Xteink version selected: let the link download it
-    if (id === 'latest-hint' && !isRelease(choice)) return;
-    e.preventDefault();
-    // The address is left alone: ?firmware= is only read on open.
-    loadRelease(id === 'latest-hint' ? choice : running);
-  };
-}
+$('latest-hint').onclick = (e) => {
+  const choice = $('fw-choice').value;
+  // an official Xteink version selected: let the link download it
+  if (!isRelease(choice)) return;
+  e.preventDefault();
+  // The address is left alone: ?firmware= is only read on open.
+  loadRelease(choice);
+};
 
 // ?firmware= loads a release on open: latest (CrossPoint), <tag> (a CrossPoint
 // tag, e.g. v2.1.0), <id> (a fork's latest release, e.g. crossink) or <id>:<tag>.
