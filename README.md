@@ -23,6 +23,10 @@ checked in, so you can also serve `web/` without building anything.
 
 * **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
+* **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
+  [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
+  X3 use an ESP32-C3). It powers on only when Power is held for about 2 s, so after loading it,
+  hold P. On a fresh card it opens a factory menu over the language screen; Back closes it.
 * **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
   them to the card root, or drop folders (or use **Add folder**) to copy them with their
   structure. The device then restarts, as if the card had been swapped, because
@@ -61,6 +65,8 @@ cargo build --release
     --shots shots/ --pgm final.pgm
 ```
 
+`--press t:button:secs` holds a button (e.g. `0:power:2` to power on stock firmware);
+`--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM;
 `--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
 seconds; `--unknown` logs unhandled MMIO; `--itrace N`/`--ctrace core:cycle:count` trace
 instructions.
@@ -73,8 +79,8 @@ instructions.
 | ESP32-S3 PIE (SIMD) | The `ee.*` subset used by CrossPoint's JPEG/image code and by FreeRTOS coprocessor context switches (Q registers, QACC/ACCX/SAR_BYTE/UA_STATE). Encodings come from `tools/pie_encodings.py` |
 | Memory | Internal SRAM, RTC memory, flash and PSRAM through the cache MMU, 8 MB octal PSRAM (mode-register detection) |
 | Boot | Mask ROM from Espressif's ROM ELF, then the real 2nd-stage bootloader and app |
-| Peripherals | Interrupt matrix, systimer, timer groups, RTC_CNTL (reset, deep sleep, wake on GPIO), SPI0/1 flash commands (read/write/erase, so NVS works), GPIO, UART0, USB-serial-JTAG, RNG, I2C master command engine; other blocks read as plain registers |
-| Display | UltraChip UC81xx on GP-SPI2: resolution/window commands, old/new RAM planes, partial refreshes, BUSY timing, and custom-LUT refreshes. For those, the uploaded waveform tables are run per pixel, so grayscale text anti-aliasing and four-tone image pages come out right |
+| Peripherals | Interrupt matrix, systimer, timer groups, RTC_CNTL (reset, deep sleep, wake on GPIO), SPI0/1 flash commands (read/write/erase, so NVS works), SHA accelerator (SHA-1/2, register mode), GPIO, UART0, USB-serial-JTAG, RNG, I2C master command engine; other blocks read as plain registers |
+| Display | UltraChip UC81xx on GP-SPI2, CPU or GDMA transfers, VER (0x70) reads with panel ID 0x41 (UC8279): resolution/window commands, PSR scan directions, old/new RAM planes, partial refreshes, BUSY timing, and custom-LUT refreshes. For those, the uploaded waveform tables are run per pixel, so grayscale text anti-aliasing and four-tone image pages come out right |
 | SD card | DesignWare SDMMC host with IDMAC and an SDHC card model, backed by a sparse in-memory disk with a FAT32 formatter and file writer (`core/src/fat.rs`) |
 | I2C devices | PCF8563-style RTC (set from the host clock), CW2017 fuel gauge (87 %), QMI8658 IMU ID |
 | Buttons | Up GPIO0, Down GPIO7, Power GPIO3, Left GPIO5, Right GPIO2, Confirm GPIO8, Back GPIO9 (active low) |
@@ -93,6 +99,7 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   bus.rs       memory map, MMU, caches         periph.rs  SoC peripherals
   loader.rs    ROM + image loader              flash.rs   SPI flash / PSRAM commands
   display.rs   e-paper controller + panel      sdmmc.rs   SD host + card
+  sha.rs       SHA accelerator
   fat.rs       FAT32 disk                      i2c.rs     I2C bus + devices
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner

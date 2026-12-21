@@ -10,5 +10,6 @@ pub mod machine;
 pub mod periph;
 pub mod pie;
 pub mod sdmmc;
+pub mod sha;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
