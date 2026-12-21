@@ -1,2 +1,107 @@
 # cross-wasm
-In-browser emulator for crosspoint firmware.
+
+An in-browser emulator for the [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader)
+e-reader firmware on the **Xteink X4 Classic** (ESP32-S3, 16 MB flash, 8 MB octal PSRAM,
+800×480 UltraChip e-paper panel).
+
+You drop a firmware `.bin` into a browser window and it boots unmodified, as it would on the
+device: ROM bootloader, 2nd-stage bootloader, ESP-IDF, FreeRTOS on both cores, then the
+CrossPoint app. You can add books to the emulated SD card and use the device's buttons from the
+keyboard.
+
+![Reading an EPUB in the emulator](docs/screenshot.png)
+
+## Using it
+
+```bash
+./build-web.sh                      # needs Rust with the wasm32-unknown-unknown target
+python3 -m http.server -d web 8000  # any static file server works
+```
+
+Open <http://localhost:8000> and drop a firmware onto the page. A prebuilt `web/xtemu.wasm` is
+checked in, so you can also serve `web/` without building anything.
+
+* **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
+  full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
+* **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
+  them to the card root, or drop folders (or use **Add folder**) to copy them with their
+  structure. The device then restarts, as if the card had been swapped, because
+  the firmware caches the mounted card's FAT. Drop a `.img` to insert a whole card image.
+  Click a file in the list to download it, for example to inspect the firmware's cache files.
+* **Keys:** arrows = Left/Right and the Up/Down side buttons, Enter = Confirm,
+  Esc/Backspace = Back, P = Power (hold to sleep, press to wake). The on-screen buttons work too.
+* **Console:** the firmware's serial log (USB-serial-JTAG and UART0).
+* **Speed:** runs paced to real time; 2×, 4× and "max" are available. Idle time (the firmware
+  waiting for input or the panel) is skipped, so an idle device costs almost no CPU.
+
+### Developing SD-card plugins
+
+Drop a plugin folder, one containing `manifest.json`, `plugin.js` or `device.json`, and it is
+copied to `/plugins/<name>/`. Dropping it again replaces the files. Then turn on
+**Settings → Connectivity → Plugins** (the setting survives restarts) and open
+**Home → Plugins**. Listing, `README.md` display and `device.json` parsing work, and errors
+appear in the console (`[PCAT]`). Anything that needs Wi-Fi does not work: catalog browsing and
+sign-in, `plugin.js` in the device's web UI, the job queue and event delivery. Queued events
+are still written to `<plugin>/events.jsonl`, which you can download from the file list.
+
+### GitHub Pages
+
+`.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
+to `main`. Set the repository's Pages source to "GitHub Actions" once
+(Settings → Pages → Build and deployment).
+
+### Command-line runner
+
+`cli/` is a native runner that is handy for debugging the emulator:
+
+```bash
+cargo build --release
+./target/release/xtemu-cli firmware.bin --elf firmware.elf --secs 15 \
+    --sd book.epub=/book.epub --press 2.5:confirm,4:confirm,9:right \
+    --shots shots/ --pgm final.pgm
+```
+
+`--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
+seconds; `--unknown` logs unhandled MMIO; `--itrace N`/`--ctrace core:cycle:count` trace
+instructions.
+
+## What is emulated
+
+| Part | Notes |
+|---|---|
+| Xtensa LX7 × 2 | Windowed ABI with lazy window overflow/underflow, zero-overhead loops, MAC16, single-precision FPU, S32C1I, exceptions and interrupt levels, CCOUNT/CCOMPARE timers |
+| ESP32-S3 PIE (SIMD) | The `ee.*` subset used by CrossPoint's JPEG/image code and by FreeRTOS coprocessor context switches (Q registers, QACC/ACCX/SAR_BYTE/UA_STATE). Encodings come from `tools/pie_encodings.py` |
+| Memory | Internal SRAM, RTC memory, flash and PSRAM through the cache MMU, 8 MB octal PSRAM (mode-register detection) |
+| Boot | Mask ROM from Espressif's ROM ELF, then the real 2nd-stage bootloader and app |
+| Peripherals | Interrupt matrix, systimer, timer groups, RTC_CNTL (reset, deep sleep, wake on GPIO), SPI0/1 flash commands (read/write/erase, so NVS works), GPIO, UART0, USB-serial-JTAG, RNG, I2C master command engine; other blocks read as plain registers |
+| Display | UltraChip UC81xx on GP-SPI2: resolution/window commands, old/new RAM planes, partial refreshes, BUSY timing, and custom-LUT refreshes. For those, the uploaded waveform tables are run per pixel, so grayscale text anti-aliasing and four-tone image pages come out right |
+| SD card | DesignWare SDMMC host with IDMAC and an SDHC card model, backed by a sparse in-memory disk with a FAT32 formatter and file writer (`core/src/fat.rs`) |
+| I2C devices | PCF8563-style RTC (set from the host clock), CW2017 fuel gauge (87 %), QMI8658 IMU ID |
+| Buttons | Up GPIO0, Down GPIO7, Power GPIO3, Left GPIO5, Right GPIO2, Confirm GPIO8, Back GPIO9 (active low) |
+
+Not emulated: Wi-Fi/Bluetooth (the radio is absent, so file transfer over Wi-Fi does not work),
+USB mass storage, audio, cycle-accurate timing.
+
+Performance is about 55 MIPS in Chrome and 70–110 MIPS natively. That is well above real time
+for CrossPoint, which spends most of its time idle.
+
+## Layout
+
+```
+core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C ABI, no bindgen)
+  cpu.rs       Xtensa LX7 interpreter          pie.rs     ESP32-S3 SIMD
+  bus.rs       memory map, MMU, caches         periph.rs  SoC peripherals
+  loader.rs    ROM + image loader              flash.rs   SPI flash / PSRAM commands
+  display.rs   e-paper controller + panel      sdmmc.rs   SD host + card
+  fat.rs       FAT32 disk                      i2c.rs     I2C bus + devices
+  machine.rs   two cores + scheduler           wasm.rs    browser exports
+cli/       native runner
+web/       the browser UI (index.html, app.js, worker.js) + esp32s3_rom.bin + xtemu.wasm
+tools/     mkrom.py (packs the ROM ELF), pie_encodings.py
+```
+
+## ROM
+
+`web/esp32s3_rom.bin` is the ESP32-S3 mask ROM, packed by `tools/mkrom.py` from
+`esp32s3_rev0_rom.elf` in [espressif/esp-rom-elfs](https://github.com/espressif/esp-rom-elfs).
+Espressif publishes it under the Apache License 2.0.

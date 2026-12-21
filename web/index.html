@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cross-wasm · Xteink X4 emulator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>cross-wasm</h1>
+  <span class="sub">Xteink X4 Classic (ESP32-S3) emulator for CrossPoint firmware</span>
+</header>
+
+<main>
+  <section class="device-col">
+    <div class="device" id="device">
+      <button class="btn side power" data-btn="power" title="Power (P)">⏻</button>
+      <button class="btn side up" data-btn="up" title="Up (↑)">▲</button>
+      <button class="btn side down" data-btn="down" title="Down (↓)">▼</button>
+      <div class="screen-wrap">
+        <canvas id="screen" width="480" height="800"></canvas>
+        <div class="drop-hint" id="hint">
+          <div>
+            <p class="big">Drop a firmware <code>.bin</code> here</p>
+            <p>An app image (<code>firmware.bin</code>) or a full 16&nbsp;MB flash dump.</p>
+            <p><label class="link">or choose a file<input type="file" id="pick-fw" accept=".bin" hidden></label></p>
+          </div>
+        </div>
+      </div>
+      <div class="front">
+        <button class="btn" data-btn="back" title="Back (Esc)">Back</button>
+        <button class="btn" data-btn="confirm" title="Confirm (Enter)">OK</button>
+        <button class="btn" data-btn="left" title="Left (←)">◀</button>
+        <button class="btn" data-btn="right" title="Right (→)">▶</button>
+      </div>
+    </div>
+    <div class="controls">
+      <button id="reset" disabled>Restart</button>
+      <button id="pause" disabled>Pause</button>
+      <label>Speed
+        <select id="speed">
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+          <option value="0">max</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="landscape"> Landscape</label>
+    </div>
+    <div class="stats" id="stats">No firmware loaded.</div>
+  </section>
+
+  <section class="side-col">
+    <div class="panel">
+      <h2>SD card</h2>
+      <p class="note">Drop books, files or folders anywhere on the page to copy them to the card (the device restarts, as if the card had been swapped).
+        Folders keep their structure; a plugin folder (with <code>manifest.json</code>, <code>plugin.js</code> or <code>device.json</code>) goes to <code>/plugins/</code>.
+        Drop a <code>.img</code> to insert a whole card image.</p>
+      <div class="row">
+        <label class="button">Add files<input type="file" id="pick-sd" multiple hidden></label>
+        <label class="button">Add folder<input type="file" id="pick-dir" webkitdirectory hidden></label>
+        <label class="button">Card image<input type="file" id="pick-img" accept=".img,.bin,.iso" hidden></label>
+        <button id="format" disabled>Blank card</button>
+        <button id="refresh" disabled>Refresh</button>
+      </div>
+      <ul class="files" id="files"><li class="empty">Empty</li></ul>
+    </div>
+    <div class="panel grow">
+      <h2>Console <button class="small" id="clear">Clear</button></h2>
+      <pre id="console"></pre>
+    </div>
+    <div class="panel keys">
+      <h2>Keys</h2>
+      <table>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Up / Down (side buttons)</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Left / Right</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>Confirm</td></tr>
+        <tr><td><kbd>Esc</kbd> <kbd>Backspace</kbd></td><td>Back</td></tr>
+        <tr><td><kbd>P</kbd></td><td>Power (hold to sleep, press to wake)</td></tr>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div class="dropping" id="dropping">Drop to load</div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
