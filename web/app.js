@@ -402,13 +402,8 @@ for (const id of ['latest', 'latest-hint']) {
     // an official Xteink version selected: let the link download it
     if (id === 'latest-hint' && !isRelease(choice)) return;
     e.preventDefault();
-    const want = id === 'latest-hint' ? choice : running;
-    // Keep the address shareable: ?firmware=latest boots the latest CrossPoint
-    // release, ?firmware=<id> the latest release of a fork.
-    const u = new URL(location.href);
-    u.searchParams.set('firmware', want === 'crosspoint' ? 'latest' : want);
-    history.replaceState(null, '', u);
-    loadRelease(want);
+    // The address is left alone: ?firmware= is only read on open.
+    loadRelease(id === 'latest-hint' ? choice : running);
   };
 }
 
