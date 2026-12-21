@@ -16,8 +16,8 @@
   <section class="device-col">
     <div class="device" id="device">
       <button class="btn side power" data-btn="power" title="Power (P)">⏻</button>
-      <button class="btn side up" data-btn="up" title="Up (↑)">▲</button>
-      <button class="btn side down" data-btn="down" title="Down (↓)">▼</button>
+      <button class="btn side up" data-btn="up" title="Up / previous page (↑)">▲</button>
+      <button class="btn side down" data-btn="down" title="Down / next page (↓)">▼</button>
       <div class="screen-wrap">
         <canvas id="screen" width="480" height="800"></canvas>
         <div class="drop-hint" id="hint">
@@ -92,10 +92,6 @@
       </div>
       <ul class="files" id="files"><li class="empty">Empty</li></ul>
     </div>
-    <div class="panel grow">
-      <h2>Console <button class="small" id="clear">Clear</button></h2>
-      <pre id="console"></pre>
-    </div>
     <div class="panel keys">
       <h2>Keys</h2>
       <table class="classic-only">
@@ -114,6 +110,11 @@
     </div>
   </section>
 </main>
+
+<details class="panel console-panel" id="console-panel" open>
+  <summary><h2>Console <button class="small" id="clear">Clear</button></h2></summary>
+  <pre id="console"></pre>
+</details>
 
 <div class="dropping" id="dropping">Drop to load</div>
 <div class="toast" id="toast"></div>

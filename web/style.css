@@ -11,7 +11,8 @@
   --ink: #1c1c1c;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; }
+body { min-height: 100vh; }
 body {
   background: var(--bg);
   color: var(--fg);
@@ -98,23 +99,29 @@ a.button { text-decoration: none; display: inline-block; }
   touch-action: none;
 }
 .btn:active, .btn.pressed { background: #55555b; transform: translateY(1px); }
+/* Side keys as on the X4 Classic: Power on the top edge near the right
+   corner, and a page key at the top of each long edge (Up on the left,
+   Down on the right). */
 .btn.side {
   position: absolute;
-  right: -14px;
   min-width: 0;
   width: 14px;
-  height: 56px;
+  height: 66px;
   padding: 0;
   font-size: 8px;
-  border-radius: 0 6px 6px 0;
 }
-.btn.side.power { top: 40px; height: 34px; }
+.btn.side.up { left: -14px; top: 48px; border-radius: 6px 0 0 6px; }
+.btn.side.down { right: -14px; top: 48px; border-radius: 0 6px 6px 0; }
+.btn.side.power {
+  top: -12px; right: 48px;
+  width: 44px; height: 12px;
+  border-radius: 6px 6px 0 0;
+  line-height: 1;
+}
 .btn.home { min-width: 96px; border-radius: 15px; }
 /* X4 Classic: four front keys; X4 Pro: touchscreen and a Home key */
 body.pro .classic-only, body:not(.pro) .pro-only { display: none; }
 body.pro #screen { cursor: pointer; touch-action: none; }
-.btn.side.up { top: 120px; }
-.btn.side.down { top: 182px; }
 
 .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-height: 18px; }
@@ -139,7 +146,21 @@ button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
   border-radius: 10px;
   padding: 12px 14px;
 }
-.panel.grow { flex: 1; display: flex; flex-direction: column; min-height: 220px; }
+/* Console: full width under the device and side panels, collapsible. */
+.console-panel {
+  width: calc(100% - 40px);
+  max-width: 1100px;
+  margin: 0 auto 20px;
+}
+.console-panel summary { cursor: pointer; list-style: none; }
+.console-panel summary::-webkit-details-marker { display: none; }
+.console-panel summary h2 { margin: 0; }
+.console-panel summary h2::before {
+  content: "▸"; display: inline-block; width: 14px; color: var(--muted);
+  transition: transform .15s;
+}
+.console-panel[open] summary h2::before { transform: rotate(90deg); }
+.console-panel[open] summary { margin-bottom: 8px; }
 .panel h2 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; }
 .note { color: var(--muted); margin: 0 0 8px; font-size: 13px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -149,7 +170,6 @@ button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
 .files li a { color: var(--accent); cursor: pointer; word-break: break-all; }
 .files .empty { color: var(--muted); }
 #console {
-  flex: 1;
   margin: 0;
   overflow: auto;
   background: #1d1d1f;
@@ -160,8 +180,8 @@ button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
   line-height: 1.35;
   white-space: pre-wrap;
   word-break: break-all;
-  min-height: 160px;
-  max-height: 46vh;
+  height: 260px;
+  resize: vertical;
 }
 .keys table { border-collapse: collapse; font-size: 13px; }
 .keys td { padding: 2px 10px 2px 0; }
