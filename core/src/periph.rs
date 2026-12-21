@@ -22,6 +22,10 @@ pub const NSRC: usize = 99;
 
 pub const BASE: u32 = 0x6000_0000;
 
+/// Button GPIOs (the web page and CLI use the same pins on both boards): Up 0,
+/// Right 2, Power 3, Left 5, Down 7, Confirm 8, Back 9.
+pub const BUTTON_PINS: u64 = 1 << 0 | 1 << 2 | 1 << 3 | 1 << 5 | 1 << 7 | 1 << 8 | 1 << 9;
+
 #[derive(Default, Clone, Copy, Debug)]
 pub struct StTarget {
     pub target: u64,
@@ -166,6 +170,19 @@ impl Periph {
         (x.wrapping_mul(0x2545F4914F6CDD1D) >> 32) as u32
     }
 
+    /// Level of each pad that nothing drives: what its IO_MUX pull resistor gives
+    /// (FUN_WPU, bit 8: high; otherwise low, as a pull-down or a floating CMOS input
+    /// that firmware reads with no pull settles).
+    fn gpio_pulls(&self) -> u64 {
+        let mut v = 0u64;
+        for pin in 0..49u32 {
+            if self.get(0x6000_9004 + 4 * pin) & (1 << 8) != 0 {
+                v |= 1 << pin;
+            }
+        }
+        v
+    }
+
     /// Select the device model: pin map and the devices on the I2C bus.
     pub fn set_board(&mut self, board: crate::board::Board) {
         self.board = board;
@@ -175,7 +192,12 @@ impl Periph {
     }
 
     pub fn gpio_in(&self) -> u64 {
-        let mut ext = self.gpio_ext;
+        // Pads the board drives from outside: the buttons (pulled up on the board,
+        // low while pressed), plus the panel's BUSY_N, its SDA during a read and the
+        // touch INT below. Every other input pad reads its pull, so a charger STAT
+        // line (GPIO21, no charger attached) or an unused pad reads as it would on
+        // the device.
+        let mut ext = (self.gpio_ext & BUTTON_PINS) | (self.gpio_pulls() & !BUTTON_PINS);
         // display BUSY_N (UC8279: low while busy)
         let busy = 1u64 << self.display.pins.busy;
         if self.display.busy(self.cycles) {
@@ -572,7 +594,11 @@ pub fn read(sys: &mut Sys, core: usize, a: u32) -> u32 {
             }
             0x08 => p.usj_int_raw,
             0x0C => p.usj_int_raw & p.get(0x6003_8010),
-            0x24 => ((p.cycles / 240_000) & 0x7ff) as u32, // frame number, 1 kHz SOF
+            // SOF frame number. No USB host is attached (the device runs on its
+            // battery), so it never advances: firmware that reads an advancing
+            // counter as a cable (CrossInk) would treat power-on as "plugged in"
+            // and go back to sleep. Output still reaches the console.
+            0x24 => 0,
             _ => p.get(a),
         },
         // SYSTEM

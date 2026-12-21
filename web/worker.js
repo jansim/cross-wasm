@@ -17,23 +17,12 @@ const MIN_GAP = 0.08 * HZ;
 let pending = [];         // {apply, at}
 let lastEventAt = 0;
 const BOARDS = ['X4 Classic', 'X4 Pro'];
-// The stock Xteink firmware only stays on if Power is held for about 2 s after
-// it is switched on (otherwise it goes straight back to deep sleep), so after
-// loading or restarting it the worker holds Power for the user.
+// The device is switched on by holding Power, and firmwares check that it is
+// held: the stock Xteink firmware and CrossInk go straight back to deep sleep
+// after a short press. So after loading or restarting a firmware the worker
+// holds Power for the user, as a person switching the device on would.
 const POWER_PIN = 3;
 const POWER_ON_HOLD = 2.5 * HZ;
-const STOCK_MARKER = '/sdcard/XTData/';
-let autoPower = false;
-// The emulated device always has a USB host attached (for the serial console).
-// Some firmware (CrossInk on the X4 Pro) takes a power-on with USB attached for
-// a charger being plugged in and goes straight back to deep sleep, as the
-// real device would; one then presses Power to switch it on. The worker does
-// that once for the user if the firmware sleeps soon after power-on, before
-// any input.
-const WAKE_WINDOW = 3 * HZ;
-const WAKE_HOLD = 1.5 * HZ;
-let bootAt = 0;           // emulated cycles at the last power-on
-let wakeTried = false;    // the one automatic wake press is used up
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -98,25 +87,14 @@ function localUnixTime() {
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
 }
 
-function contains(bytes, text) {
-  const t = enc.encode(text), first = t[0];
-  outer: for (let i = bytes.indexOf(first); i >= 0 && i <= bytes.length - t.length; i = bytes.indexOf(first, i + 1)) {
-    for (let j = 1; j < t.length; j++) if (bytes[i + j] !== t[j]) continue outer;
-    return true;
-  }
-  return false;
-}
-
-// Hold Power from now on for POWER_ON_HOLD (stock firmware only).
+// Hold Power from now on for POWER_ON_HOLD.
 function powerOn() {
   pending = []; lastEventAt = 0; powerHeldUntil = 0;
-  bootAt = nowCycles(); wakeTried = false;
-  if (!autoPower) return;
   const now = nowCycles();
   pending.push({ apply: () => x.xt_button(POWER_PIN, 1), at: now },
     { apply: () => x.xt_button(POWER_PIN, 0), at: now + POWER_ON_HOLD });
   lastEventAt = now + POWER_ON_HOLD;
-  postMessage({ type: 'console', text: '[emulator] holding Power for 2.5 s to switch the Xteink firmware on\n' });
+  postMessage({ type: 'console', text: '[emulator] holding Power for 2.5 s to switch the device on\n' });
 }
 
 // Power-cycle the device (keeps flash and the SD card).
@@ -143,7 +121,6 @@ async function load(fw, board) {
   const fresh = !loaded;
   const files = fresh ? await defaultCardFiles() : [];
   const bytes = new Uint8Array(fw);
-  autoPower = contains(bytes, STOCK_MARKER);
   const [p, n] = put(bytes);
   const r = x.xt_load(p, n, 2048, board === 'auto' ? 255 : board);
   x.xt_free(p, n);
@@ -197,14 +174,12 @@ function nowCycles() { return x.xt_time() * HZ; }
 
 let powerHeldUntil = 0;   // a wake press is held at least until then
 
-// Queue an input change; `pin`/`down` name a button, for the stock firmware's
-// Power handling.
+// Queue an input change; `pin`/`down` name a button, for Power handling.
 function queue(apply, gap = MIN_GAP, pin = -1, down = false) {
-  wakeTried = true;   // the user is driving it
   let at = Math.max(nowCycles(), lastEventAt + gap);
-  if (autoPower && pin === POWER_PIN) {
-    // Waking the stock firmware also needs Power held for about 2 s, so a
-    // press while it is off (in deep sleep) is held that long.
+  if (pin === POWER_PIN) {
+    // Waking from deep sleep also needs Power held, so a press while the
+    // device is off is held for POWER_ON_HOLD.
     if (down && x.xt_status() & 2) powerHeldUntil = at + POWER_ON_HOLD;
     else if (!down) { at = Math.max(at, powerHeldUntil); powerHeldUntil = 0; }
   }
@@ -249,15 +224,6 @@ function tick() {
         if (runChunk(24e6) <= 0) break;
       }
       debt = 0;
-    }
-    // asleep right after power-on: press Power once (see WAKE_WINDOW)
-    if (!autoPower && !wakeTried && x.xt_status() & 2 && nowCycles() - bootAt < WAKE_WINDOW) {
-      wakeTried = true;
-      const t = nowCycles();
-      pending.push({ apply: () => x.xt_button(POWER_PIN, 1), at: t },
-        { apply: () => x.xt_button(POWER_PIN, 0), at: t + WAKE_HOLD });
-      lastEventAt = t + WAKE_HOLD;
-      postMessage({ type: 'console', text: '[emulator] the firmware went to sleep right after power-on: holding Power for 1.5 s to switch it on\n' });
     }
     sendFrame();
     sendConsole();
