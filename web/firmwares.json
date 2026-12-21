@@ -10,6 +10,15 @@
       ]
     },
     {
+      "id": "crosspoint-x4pro",
+      "name": "CrossPoint",
+      "repo": "crosspoint-reader/crosspoint-reader",
+      "asset": [
+        "^crosspoint-.*-x4pro\\.bin$"
+      ],
+      "board": "X4 Pro"
+    },
+    {
       "id": "crossink",
       "name": "CrossInk",
       "repo": "uxjulia/CrossInk",
@@ -35,7 +44,7 @@
         "^firmware\\.bin$"
       ],
       "board": "X4 Pro",
-      "note": "CrossPlay has no X4 Classic build; this is its X4 Pro build, whose touchscreen and frontlight the emulator does not have."
+      "note": "CrossPlay has no X4 Classic build; this is its X4 Pro build. It runs as an X4 Pro, with the touchscreen; the frontlight is not emulated."
     }
   ]
 }

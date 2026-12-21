@@ -1,5 +1,10 @@
 //! E-paper panel model: an UltraChip UC8279/UC8179-style controller on GP-SPI2,
-//! as wired on the Xteink X4C (CS=13, DC=14, RST=10, BUSY=18 active-high).
+//! wired as `board::PanelPins` says (X4C: CS=13, DC=14, RST=10, BUSY_N=18;
+//! X4 Pro: CS=13, DC=18, RST=14, BUSY_N=6).
+//!
+//! On the X4 Pro the firmware identifies the controller before it sets up
+//! SPI, by bit-banging a half-duplex read of FLG/VER on SCLK and MOSI (SDA);
+//! `gpio` decodes that and `sda_out` drives the replies.
 
 use crate::bus::Sys;
 use crate::periph::{Periph, CPU_HZ};
@@ -7,9 +12,7 @@ use crate::periph::{Periph, CPU_HZ};
 pub const W: usize = 800;
 pub const H: usize = 480;
 
-const PIN_RST: u64 = 1 << 10;
-const PIN_CS: u64 = 1 << 13;
-const PIN_DC: u64 = 1 << 14;
+use crate::board::PanelPins;
 
 pub struct Panel {
     pub res_w: usize,
@@ -37,6 +40,16 @@ pub struct Panel {
     read_pos: usize,
     /// Panel ID reported in byte 2 of VER (0x70).
     pub chip_rev: u8,
+    pub pins: PanelPins,
+    /// Decode bit-banged transfers on SCLK/MOSI (X4 Pro controller probe).
+    pub bitbang: bool,
+    /// Bit-banged write: byte being shifted in, and bits so far.
+    bb_shift: u8,
+    bb_bits: u8,
+    /// Bit-banged read: reply byte and the bit on SDA (0 = MSB).
+    bb_read: Option<(u8, u8)>,
+    /// SDA level driven by the controller during a bit-banged read.
+    pub sda_out: Option<bool>,
 }
 
 /// Drive sequence of one waveform table: +1 per frame driven towards white,
@@ -106,7 +119,17 @@ impl Panel {
             luts: Default::default(),
             read_pos: 0,
             chip_rev: 0x41,
+            pins: crate::board::Board::X4Classic.panel_pins(),
+            bitbang: false,
+            bb_shift: 0,
+            bb_bits: 0,
+            bb_read: None,
+            sda_out: None,
         }
+    }
+
+    fn pin(&self, p: u32) -> u64 {
+        1 << p
     }
 
     fn reset(&mut self) {
@@ -114,6 +137,9 @@ impl Panel {
         self.args.clear();
         self.partial = false;
         self.busy_until = 0;
+        self.bb_bits = 0;
+        self.bb_read = None;
+        self.sda_out = None;
     }
 
     pub fn busy(&self, now: u64) -> bool {
@@ -136,11 +162,66 @@ impl Panel {
         }
     }
 
-    pub fn gpio(&mut self, levels: u64, _now: u64) {
+    /// Pad levels changed (`en`: output enables).
+    pub fn gpio(&mut self, levels: u64, en: u64, now: u64) {
         let changed = levels ^ self.last_gpio;
         self.last_gpio = levels;
-        if changed & PIN_RST != 0 && levels & PIN_RST == 0 {
+        let (rst, cs, dc) = (self.pin(self.pins.rst), self.pin(self.pins.cs), self.pin(self.pins.dc));
+        if changed & rst != 0 && levels & rst == 0 {
             self.reset();
+        }
+        if self.bitbang {
+            self.bitbang_gpio(levels, changed, en, cs, dc, now);
+        }
+    }
+
+    fn bitbang_gpio(&mut self, levels: u64, changed: u64, en: u64, cs: u64, dc: u64, now: u64) {
+        let (sclk, sda) = (self.pin(self.pins.sclk), self.pin(self.pins.mosi));
+        if levels & cs != 0 {
+            if changed & cs != 0 {
+                self.bb_bits = 0;
+                self.bb_read = None;
+                self.sda_out = None;
+            }
+            return;
+        }
+        if changed & cs != 0 {
+            self.bb_bits = 0;
+        }
+        let rise = changed & sclk != 0 && levels & sclk != 0;
+        let fall = changed & sclk != 0 && levels & sclk == 0;
+        if en & sda != 0 {
+            // host drives SDA: shift a byte in on rising SCLK
+            self.bb_read = None;
+            self.sda_out = None;
+            if rise {
+                self.bb_shift = (self.bb_shift << 1) | (levels & sda != 0) as u8;
+                self.bb_bits += 1;
+                if self.bb_bits == 8 {
+                    self.bb_bits = 0;
+                    if levels & dc == 0 {
+                        self.command(self.bb_shift, now);
+                    } else {
+                        self.data(self.bb_shift, now);
+                    }
+                }
+            }
+        } else if levels & dc != 0 {
+            // SDA released: the controller shifts the reply out, MSB first,
+            // with the next bit after each falling SCLK
+            let (mut byte, mut bit) = match self.bb_read {
+                Some(r) => r,
+                None => (self.read_reply(now), 0),
+            };
+            if fall {
+                bit += 1;
+                if bit == 8 {
+                    byte = self.read_reply(now);
+                    bit = 0;
+                }
+            }
+            self.bb_read = Some((byte, bit));
+            self.sda_out = Some((byte >> (7 - bit)) & 1 != 0);
         }
     }
 
@@ -246,10 +327,10 @@ impl Panel {
     }
 
     pub fn spi_byte(&mut self, b: u8, gpio: u64, now: u64) {
-        if gpio & PIN_CS != 0 {
+        if gpio & self.pin(self.pins.cs) != 0 {
             return;
         }
-        if gpio & PIN_DC == 0 {
+        if gpio & self.pin(self.pins.dc) == 0 {
             self.command(b, now);
         } else {
             self.data(b, now);
@@ -280,9 +361,13 @@ impl Panel {
 
     /// A byte clocked out of the controller (SPI read phase).
     pub fn read_byte(&mut self, gpio: u64, now: u64) -> u8 {
-        if gpio & PIN_CS != 0 {
+        if gpio & self.pin(self.pins.cs) != 0 {
             return 0xff;
         }
+        self.read_reply(now)
+    }
+
+    fn read_reply(&mut self, now: u64) -> u8 {
         let i = self.read_pos;
         self.read_pos += 1;
         match self.cmd {
@@ -426,7 +511,7 @@ pub fn spi2_write(sys: &mut Sys, off: u32, v: u32) {
         let gpio = p.gpio_in();
         let now = p.cycles;
         if std::env::var("XT_EPD").is_ok() {
-            eprintln!("[epd] t={} user={:08x} bits={} dma={:08x} dc={} tx={:02x?}", now, user, bits, dma_conf, (gpio & PIN_DC != 0) as u8, &bytes[..bytes.len().min(16)]);
+            eprintln!("[epd] t={} user={:08x} bits={} dma={:08x} dc={} tx={:02x?}", now, user, bits, dma_conf, (gpio & (1 << p.display.pins.dc) != 0) as u8, &bytes[..bytes.len().min(16)]);
         }
         // USR_MOSI (bit 27) sends, USR_MISO (bit 28) receives
         if user & (1 << 27) != 0 || user & (1 << 28) == 0 {

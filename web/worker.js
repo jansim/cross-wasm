@@ -10,11 +10,13 @@ let lastFrame = -1;
 let debt = 0;            // emulated cycles owed to the wall clock
 let lastTick = 0;
 let statT = 0, statInsns = 0, statEmu = 0;
-// Button changes are queued in emulated time so that even a very short tap
-// is held long enough (MIN_GAP) for the firmware's debouncing to see it.
+// Button, Home-key and touch changes are queued in emulated time so that even
+// a very short tap is held long enough (MIN_GAP) for the firmware to see it.
+// Touch moves keep their order but need no gap.
 const MIN_GAP = 0.08 * HZ;
-let pending = [];         // {pin, down, at}
+let pending = [];         // {apply, at}
 let lastEventAt = 0;
+const BOARDS = ['X4 Classic', 'X4 Pro'];
 // The stock Xteink firmware only stays on if Power is held for about 2 s after
 // it is switched on (otherwise it goes straight back to deep sleep), so after
 // loading or restarting it the worker holds Power for the user.
@@ -99,7 +101,8 @@ function powerOn() {
   pending = []; lastEventAt = 0; powerHeldUntil = 0;
   if (!autoPower) return;
   const now = nowCycles();
-  pending.push({ pin: POWER_PIN, down: true, at: now }, { pin: POWER_PIN, down: false, at: now + POWER_ON_HOLD });
+  pending.push({ apply: () => x.xt_button(POWER_PIN, 1), at: now },
+    { apply: () => x.xt_button(POWER_PIN, 0), at: now + POWER_ON_HOLD });
   lastEventAt = now + POWER_ON_HOLD;
   postMessage({ type: 'console', text: '[emulator] holding Power for 2.5 s to switch the Xteink firmware on\n' });
 }
@@ -112,14 +115,25 @@ function restart() {
   powerOn();
 }
 
-async function load(fw) {
+// board: 0 = X4 Classic, 1 = X4 Pro, 'auto' = from the image. A device only
+// runs firmware built for it: an image that names the other board is refused.
+async function load(fw, board) {
+  {
+    const [p, n] = put(new Uint8Array(fw));
+    const built = x.xt_detect(p, n);
+    x.xt_free(p, n);
+    if (board !== 'auto' && built !== 255 && built !== board) {
+      postMessage({ type: 'error', text: `This firmware is built for the ${BOARDS[built]}, not the ${BOARDS[board]}. Set Device to ${BOARDS[built]} or Auto to run it.` });
+      return;
+    }
+  }
   // The first firmware gets a new card; later ones keep it.
   const fresh = !loaded;
   const files = fresh ? await defaultCardFiles() : [];
   const bytes = new Uint8Array(fw);
   autoPower = contains(bytes, STOCK_MARKER);
   const [p, n] = put(bytes);
-  const r = x.xt_load(p, n, 2048);
+  const r = x.xt_load(p, n, 2048, board === 'auto' ? 255 : board);
   x.xt_free(p, n);
   if (r !== 0) {
     postMessage({ type: 'error', text: 'Could not load firmware: ' + bufText() });
@@ -137,7 +151,9 @@ async function load(fw) {
   debt = 0;
   lastTick = performance.now();
   statT = lastTick; statInsns = x.xt_insns(); statEmu = x.xt_time();
-  postMessage({ type: 'loaded' });
+  const b = x.xt_board();
+  postMessage({ type: 'loaded', board: b, auto: board === 'auto' });
+  postMessage({ type: 'console', text: `[emulator] device: ${BOARDS[b]}${board === 'auto' ? ' (from the firmware)' : ''}\n` });
   sendFiles();
 }
 
@@ -169,8 +185,10 @@ function nowCycles() { return x.xt_time() * HZ; }
 
 let powerHeldUntil = 0;   // a wake press is held at least until then
 
-function queueButton(pin, down) {
-  let at = Math.max(nowCycles(), lastEventAt + MIN_GAP);
+// Queue an input change; `pin`/`down` name a button, for the stock firmware's
+// Power handling.
+function queue(apply, gap = MIN_GAP, pin = -1, down = false) {
+  let at = Math.max(nowCycles(), lastEventAt + gap);
   if (autoPower && pin === POWER_PIN) {
     // Waking the stock firmware also needs Power held for about 2 s, so a
     // press while it is off (in deep sleep) is held that long.
@@ -178,16 +196,13 @@ function queueButton(pin, down) {
     else if (!down) { at = Math.max(at, powerHeldUntil); powerHeldUntil = 0; }
   }
   lastEventAt = at;
-  pending.push({ pin, down, at });
+  pending.push({ apply, at });
 }
 
-// Apply due button events; return how many cycles may run before the next one.
+// Apply due input events; return how many cycles may run before the next one.
 function applyButtons(limit) {
   const now = nowCycles();
-  while (pending.length && pending[0].at <= now) {
-    const e = pending.shift();
-    x.xt_button(e.pin, e.down ? 1 : 0);
-  }
+  while (pending.length && pending[0].at <= now) pending.shift().apply();
   return pending.length ? Math.max(1, Math.min(limit, pending[0].at - now)) : limit;
 }
 
@@ -250,9 +265,16 @@ onmessage = (e) => {
   const m = e.data;
   if (!x) return;
   switch (m.type) {
-    case 'load': load(m.data); break;   // async: fetches the default card first
+    case 'load': load(m.data, m.board); break;   // async: fetches the default card first
     case 'button':
-      if (loaded) queueButton(m.pin, m.down);
+      if (loaded) queue(() => x.xt_button(m.pin, m.down ? 1 : 0), MIN_GAP, m.pin, m.down);
+      break;
+    case 'home':
+      if (loaded) queue(() => x.xt_home(m.down ? 1 : 0));
+      break;
+    case 'touch':
+      // panel pixels; moves need no gap, presses and lifts do
+      if (loaded) queue(() => x.xt_touch(m.x, m.y, m.down ? 1 : 0), m.move ? 0 : MIN_GAP);
       break;
     case 'reset':
       if (loaded) restart();
