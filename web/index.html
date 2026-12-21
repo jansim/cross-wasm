@@ -9,11 +9,19 @@
 <body>
 <header>
   <h1>cross-wasm</h1>
-  <span class="sub">Xteink X4 Classic (ESP32-S3) emulator for CrossPoint firmware</span>
+  <span class="sub">Xteink X4 Classic and X4 Pro (ESP32-S3) emulator for CrossPoint firmware</span>
 </header>
 
 <main>
   <section class="device-col">
+    <div class="device-bar">
+      <label title="The emulated device: it only runs firmware built for it">Device
+        <select id="model">
+          <option value="1" selected>X4 Pro (touch)</option>
+          <option value="0">X4 Classic</option>
+        </select>
+      </label>
+    </div>
     <div class="device" id="device">
       <button class="btn side power" data-btn="power" title="Power (P)">⏻</button>
       <button class="btn side up" data-btn="up" title="Up / previous page (↑)">▲</button>
@@ -29,7 +37,7 @@
             <p class="fw-row">
               <select id="fw-choice" title="Firmware to load">
                 <optgroup label="Latest release" id="fw-releases">
-                  <option value="crosspoint" selected>CrossPoint · latest release</option>
+                  <option value="crosspoint-x4pro" selected>CrossPoint · latest release</option>
                 </optgroup>
                 <optgroup label="Official Xteink (X4 Classic)" id="fw-official">
                   <option disabled>Loading versions…</option>
@@ -43,15 +51,17 @@
           </div>
         </div>
       </div>
-      <div class="front">
+      <div class="front classic-only">
         <button class="btn" data-btn="back" title="Back (Esc)">Back</button>
         <button class="btn" data-btn="confirm" title="Confirm (Enter)">OK</button>
         <button class="btn" data-btn="left" title="Left (←)">◀</button>
         <button class="btn" data-btn="right" title="Right (→)">▶</button>
       </div>
+      <div class="front pro-only">
+        <button class="btn home" data-btn="home" title="Home key (H, Esc)">Home</button>
+      </div>
     </div>
     <div class="controls">
-      <a class="button" id="latest" href="?firmware=latest" title="Download and boot the latest release of CrossPoint (or of the fork that is running)">Latest release</a>
       <button id="reset" disabled>Restart</button>
       <button id="pause" disabled>Pause</button>
       <label>Speed
@@ -84,11 +94,17 @@
     </div>
     <div class="panel keys">
       <h2>Keys</h2>
-      <table>
+      <table class="classic-only">
         <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Up / Down (side buttons)</td></tr>
         <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Left / Right</td></tr>
         <tr><td><kbd>Enter</kbd></td><td>Confirm</td></tr>
         <tr><td><kbd>Esc</kbd> <kbd>Backspace</kbd></td><td>Back</td></tr>
+        <tr><td><kbd>P</kbd></td><td>Power (hold to sleep, press to wake)</td></tr>
+      </table>
+      <table class="pro-only">
+        <tr><td>Click, drag</td><td>Touch the screen</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Page keys (side buttons)</td></tr>
+        <tr><td><kbd>H</kbd> <kbd>Esc</kbd> <kbd>Backspace</kbd></td><td>Home key (below the screen)</td></tr>
         <tr><td><kbd>P</kbd></td><td>Power (hold to sleep, press to wake)</td></tr>
       </table>
     </div>

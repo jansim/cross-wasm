@@ -22,7 +22,8 @@ pub const NSRC: usize = 99;
 
 pub const BASE: u32 = 0x6000_0000;
 
-/// Button GPIOs of the X4 Classic: Up 0, Right 2, Power 3, Left 5, Down 7, Confirm 8, Back 9.
+/// Button GPIOs (the web page and CLI use the same pins on both boards): Up 0,
+/// Right 2, Power 3, Left 5, Down 7, Confirm 8, Back 9.
 pub const BUTTON_PINS: u64 = 1 << 0 | 1 << 2 | 1 << 3 | 1 << 5 | 1 << 7 | 1 << 8 | 1 << 9;
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -78,6 +79,7 @@ pub struct Periph {
     /// In light sleep: both cores halted until a wakeup source fires.
     pub light_sleep: bool,
     pub flash_chip: crate::flash::FlashChip,
+    pub board: crate::board::Board,
 }
 
 impl Periph {
@@ -121,6 +123,7 @@ impl Periph {
             sleep_req: false,
             light_sleep: false,
             flash_chip: Default::default(),
+            board: Default::default(),
         };
         p.init_regs();
         p
@@ -180,21 +183,40 @@ impl Periph {
         v
     }
 
+    /// Select the device model: pin map and the devices on the I2C bus.
+    pub fn set_board(&mut self, board: crate::board::Board) {
+        self.board = board;
+        self.display.pins = board.panel_pins();
+        self.display.bitbang = board == crate::board::Board::X4Pro;
+        self.i2c.set_board(board);
+    }
+
     pub fn gpio_in(&self) -> u64 {
-        // Pads the X4 Classic board drives from outside: the buttons (pulled up on the
-        // board, low while pressed). The panel's BUSY_N (GPIO18) is added below. Every
-        // other input pad reads its pull, so a charger STAT line (GPIO21, no charger
-        // attached) or an unused pad reads as it would on the device.
-        const BOARD: u64 = BUTTON_PINS;
-        let ext = (self.gpio_ext & BOARD) | (self.gpio_pulls() & !BOARD);
-        let mut v = (self.gpio_out & self.gpio_en) | (ext & !self.gpio_en);
-        // display BUSY_N on GPIO18 (UC8279: low while busy)
+        // Pads the board drives from outside: the buttons (pulled up on the board,
+        // low while pressed), plus the panel's BUSY_N, its SDA during a read and the
+        // touch INT below. Every other input pad reads its pull, so a charger STAT
+        // line (GPIO21, no charger attached) or an unused pad reads as it would on
+        // the device.
+        let mut ext = (self.gpio_ext & BUTTON_PINS) | (self.gpio_pulls() & !BUTTON_PINS);
+        // display BUSY_N (UC8279: low while busy)
+        let busy = 1u64 << self.display.pins.busy;
         if self.display.busy(self.cycles) {
-            v &= !(1 << 18);
+            ext &= !busy;
         } else {
-            v |= 1 << 18;
+            ext |= busy;
         }
-        v
+        // controller-driven SDA during a bit-banged read
+        if let Some(b) = self.display.sda_out {
+            let sda = 1u64 << self.display.pins.mosi;
+            ext = if b { ext | sda } else { ext & !sda };
+        }
+        // touch INT (held low while a report is pending)
+        if let Some(t) = &self.i2c.touch {
+            if !t.int_high() {
+                ext &= !(1u64 << crate::board::TOUCH_INT);
+            }
+        }
+        (self.gpio_out & self.gpio_en) | (ext & !self.gpio_en)
     }
 
     /// Re-evaluate GPIO edge interrupts.
@@ -353,6 +375,10 @@ impl Periph {
         if self.display.tick(self.cycles) {
             self.gpio_update();
         }
+        let now = self.cycles;
+        if self.i2c.touch.as_mut().is_some_and(|t| t.tick(now)) {
+            self.gpio_update();
+        }
     }
 
     pub fn tg_value(&self, g: usize, ti: usize) -> u64 {
@@ -423,6 +449,9 @@ impl Periph {
             }
         }
         if let Some(d) = self.display.cycles_to_event(self.cycles) {
+            best = best.min(d);
+        }
+        if let Some(d) = self.i2c.touch.as_ref().and_then(|t| t.cycles_to_event(self.cycles)) {
             best = best.min(d);
         }
         best
@@ -670,9 +699,13 @@ pub fn write(sys: &mut Sys, core: usize, a: u32, v: u32) {
                 _ => p.set(a, v),
             }
             if off <= 0x34 {
-                let out = p.gpio_in();
+                let (out, en) = (p.gpio_out, p.gpio_en);
+                if let Some(t) = p.i2c.touch.as_mut() {
+                    t.gpio(out, en);
+                }
+                let levels = p.gpio_in();
                 let cyc = p.cycles;
-                p.display.gpio(out, cyc);
+                p.display.gpio(levels, en, cyc);
             }
             p.irq_dirty = true;
             p.gpio_update();

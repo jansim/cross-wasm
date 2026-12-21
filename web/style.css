@@ -35,8 +35,8 @@ main {
   gap: 24px;
   padding: 20px;
   min-height: 0;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
 }
 code, kbd, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 kbd {
@@ -99,9 +99,10 @@ a.button { text-decoration: none; display: inline-block; }
   touch-action: none;
 }
 .btn:active, .btn.pressed { background: #55555b; transform: translateY(1px); }
-/* Side keys as on the X4 Classic: Power on the top edge near the right
-   corner, and a page key at the top of each long edge (Up on the left,
-   Down on the right). */
+/* Side keys: Power on the top edge near the right corner, and a page key
+   on each long edge (Up on the left, Down on the right). On the X4 Classic
+   the page keys sit about 30% down the screen, where the firmware draws its
+   Up / Down hints. */
 .btn.side {
   position: absolute;
   min-width: 0;
@@ -112,13 +113,21 @@ a.button { text-decoration: none; display: inline-block; }
 }
 .btn.side.up { left: -14px; top: 48px; border-radius: 6px 0 0 6px; }
 .btn.side.down { right: -14px; top: 48px; border-radius: 0 6px 6px 0; }
+body:not(.pro) .device:not(.landscape) .btn.side.up,
+body:not(.pro) .device:not(.landscape) .btn.side.down { top: 166px; }
 .btn.side.power {
   top: -12px; right: 48px;
   width: 44px; height: 12px;
   border-radius: 6px 6px 0 0;
   line-height: 1;
 }
+.btn.home { min-width: 96px; border-radius: 15px; }
+/* X4 Classic: four front keys; X4 Pro: touchscreen and a Home key */
+body.pro .classic-only, body:not(.pro) .pro-only { display: none; }
+body.pro #screen { cursor: pointer; touch-action: none; }
 
+.device-bar { display: flex; gap: 10px; align-items: center; }
+.device-bar select { font-weight: 600; }
 .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-height: 18px; }
 
@@ -134,8 +143,13 @@ button, .button, select {
 button:disabled { opacity: .5; cursor: default; }
 button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
 
-/* side panels */
-.side-col { display: flex; flex-direction: column; gap: 14px; width: 440px; max-width: 100%; min-height: 0; }
+/* SD card and keys: a row under the device, as wide as the console */
+.side-col {
+  display: flex; gap: 14px; flex-wrap: wrap;
+  width: 100%; max-width: 1100px;
+}
+.side-col > .panel { flex: 1 1 360px; min-width: 0; }
+.side-col > .keys { flex: 0 1 380px; }
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -181,6 +195,7 @@ button.small { font-size: 12px; padding: 0 8px; margin-left: 8px; }
 }
 .keys table { border-collapse: collapse; font-size: 13px; }
 .keys td { padding: 2px 10px 2px 0; }
+.keys td:first-child { white-space: nowrap; }
 
 .dropping {
   position: fixed; inset: 0;
