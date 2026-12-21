@@ -30,6 +30,50 @@ pub struct Panel {
     pub log: Vec<String>,
     pub cmd_count: u32,
     lut_loaded: bool,
+    /// Waveform tables uploaded to registers 0x20..=0x24 (VCOM, WW, KW, WK, KK).
+    luts: [Vec<u8>; 5],
+}
+
+/// Drive sequence of one waveform table: +1 per frame driven towards white,
+/// -1 towards black, 0 idle. UC8179 tables are 6-byte groups
+/// [rail selectors, 4 frame counts, repeat]; UC8279 tables are 7-byte groups
+/// [repeat, 4 x (rail << 6 | frames), ...].
+fn lut_drive(t: &[u8]) -> Vec<i8> {
+    let mut out = Vec::new();
+    let rail = |r: u8| match r { 1 => -1, 2 => 1, _ => 0 };
+    if t.len() == 42 {
+        for g in t.chunks(6) {
+            if g.len() < 6 || g[1..5].iter().all(|&f| f == 0) { break; }
+            for _ in 0..g[5].max(1) {
+                for i in 0..4 {
+                    let r = rail((g[0] >> (6 - 2 * i)) & 3);
+                    out.extend(std::iter::repeat(r).take(g[1 + i] as usize));
+                }
+            }
+        }
+    } else {
+        for g in t.chunks(7) {
+            if g.len() < 5 || g[1..5].iter().all(|&b| b & 0x3f == 0) { break; }
+            for _ in 0..g[0].max(1) {
+                for &b in &g[1..5] {
+                    out.extend(std::iter::repeat(rail(b >> 6)).take((b & 0x3f) as usize));
+                }
+            }
+        }
+        if out.len() > 4096 { out.truncate(4096); }
+    }
+    out
+}
+
+/// Optical level (0..=255) after applying a drive sequence, with saturation.
+fn apply_drive(start: u8, drive: &[i8]) -> u8 {
+    const STEP: i32 = 255 / 6; // frames to swing across the full range: ~6
+    let mut v = start as i32;
+    for &d in drive {
+        v = (v + d as i32 * STEP).clamp(0, 255);
+    }
+    // the panel shows four distinguishable tones
+    [0u8, 85, 170, 255][((v + 42) / 85).clamp(0, 3) as usize]
 }
 
 impl Panel {
@@ -54,6 +98,7 @@ impl Panel {
             log: Vec::new(),
             cmd_count: 0,
             lut_loaded: false,
+            luts: Default::default(),
         }
     }
 
@@ -133,6 +178,17 @@ impl Panel {
         // visible window: bottom H rows of the addressed gate range
         let yoff = self.res_h.saturating_sub(H);
         let gray = self.psr0 & 0x20 != 0 && self.lut_loaded;
+        // custom-LUT refresh: per pixel, (old, new) bits select a table:
+        // (0,0) KK 0x24, (0,1) KW 0x22, (1,0) WK 0x23, (1,1) WW 0x21
+        let mut map = [[0u8; 256]; 4];
+        if gray {
+            for (sel, reg) in [4usize, 2, 3, 1].iter().enumerate() {
+                let d = lut_drive(&self.luts[*reg]);
+                for v in 0..256 {
+                    map[sel][v] = apply_drive(v as u8, &d);
+                }
+            }
+        }
         let (x0, x1, y0, y1) = if self.partial { self.win } else { (0, self.res_w - 1, 0, self.res_h - 1) };
         for y in 0..H {
             let ry = y + yoff;
@@ -145,13 +201,7 @@ impl Panel {
                 let n = (self.new.get(idx).copied().unwrap_or(0xff) >> bit) & 1;
                 let v = if gray {
                     let o = (self.old.get(idx).copied().unwrap_or(0xff) >> bit) & 1;
-                    // two inverted absolute planes -> 4 gray levels
-                    match (n, o) {
-                        (1, 1) => 255,
-                        (1, 0) => 170,
-                        (0, 1) => 85,
-                        _ => 0,
-                    }
+                    map[((o << 1) | n) as usize][self.visible[y * W + x] as usize]
                 } else if n == 1 {
                     255
                 } else {
@@ -177,6 +227,9 @@ impl Panel {
     }
 
     fn command(&mut self, c: u8, now: u64) {
+        if (0x20..=0x24).contains(&self.cmd) {
+            self.luts[(self.cmd - 0x20) as usize] = std::mem::take(&mut self.args);
+        }
         self.cmd = c;
         self.args.clear();
         self.cmd_count += 1;
