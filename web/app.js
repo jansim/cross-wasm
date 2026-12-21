@@ -323,7 +323,7 @@ function press(name, down) {
   if (!loaded) return;
   if (down === held.has(name)) return;
   if (down) held.add(name); else held.delete(name);
-  document.querySelectorAll(`[data-btn="${name}"]`).forEach(b => b.classList.toggle('down', down));
+  document.querySelectorAll(`[data-btn="${name}"]`).forEach(b => b.classList.toggle('pressed', down));
   worker.postMessage({ type: 'button', pin: PINS[name], down });
 }
 
