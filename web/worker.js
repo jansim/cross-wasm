@@ -41,12 +41,47 @@ async function init() {
   postMessage({ type: 'ready' });
 }
 
+// Files for the card inserted when the page opens, listed in sd/index.json
+// (e.g. sd/Books/<book>.epub goes to /Books/<book>.epub). Fetched once.
+let defaultCard = null;
+function defaultCardFiles() {
+  defaultCard ??= (async () => {
+    try {
+      const r = await fetch('sd/index.json');
+      if (!r.ok) return [];
+      const { files = [] } = await r.json();
+      const out = [];
+      for (const path of files) {
+        const f = await fetch('sd/' + path.split('/').map(encodeURIComponent).join('/'));
+        if (f.ok) out.push({ path: '/' + path, data: new Uint8Array(await f.arrayBuffer()) });
+        else postMessage({ type: 'console', text: `[emulator] could not fetch default card file ${path}: ${f.status}\n` });
+      }
+      return out;
+    } catch (err) {
+      postMessage({ type: 'console', text: `[emulator] could not fetch the default card files: ${err.message}\n` });
+      return [];
+    }
+  })();
+  return defaultCard;
+}
+
+function writeFile(path, data) {
+  const [pp, pn] = put(enc.encode(path));
+  const [dp, dn] = put(data);
+  const r = x.xt_sd_write(pp, pn, dp, dn);
+  x.xt_free(pp, pn); x.xt_free(dp, dn);
+  return r;
+}
+
 function localUnixTime() {
   const d = new Date();
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
 }
 
-function load(fw) {
+async function load(fw) {
+  // The first firmware gets a new card; later ones keep it.
+  const fresh = !loaded;
+  const files = fresh ? await defaultCardFiles() : [];
   const [p, n] = put(new Uint8Array(fw));
   const r = x.xt_load(p, n, 2048);
   x.xt_free(p, n);
@@ -54,6 +89,11 @@ function load(fw) {
     postMessage({ type: 'error', text: 'Could not load firmware: ' + bufText() });
     return;
   }
+  // Nothing has run yet, so the firmware finds these files when it mounts the card.
+  for (const f of files) {
+    if (writeFile(f.path, f.data) !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
+  }
+  if (files.length) postMessage({ type: 'console', text: `[emulator] inserted a card with ${files.map(f => f.path).join(', ')}\n` });
   x.xt_set_time(localUnixTime());
   loaded = true;
   pending = []; lastEventAt = 0;
@@ -166,7 +206,7 @@ onmessage = (e) => {
   const m = e.data;
   if (!x) return;
   switch (m.type) {
-    case 'load': load(m.data); break;
+    case 'load': load(m.data); break;   // async: fetches the default card first
     case 'button':
       if (loaded) queueButton(m.pin, m.down);
       break;
@@ -178,10 +218,7 @@ onmessage = (e) => {
     case 'files': {
       if (!loaded) { postMessage({ type: 'error', text: 'Load a firmware first, then add files.' }); break; }
       for (const f of m.files) {
-        const [pp, pn] = put(enc.encode(f.path));
-        const [dp, dn] = put(new Uint8Array(f.data));
-        const r = x.xt_sd_write(pp, pn, dp, dn);
-        x.xt_free(pp, pn); x.xt_free(dp, dn);
+        const r = writeFile(f.path, new Uint8Array(f.data));
         if (r !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
         else postMessage({ type: 'console', text: `[emulator] copied ${f.path} (${f.data.byteLength} bytes) to SD card\n` });
       }
@@ -228,5 +265,5 @@ onmessage = (e) => {
   }
 };
 
-init().then(() => { lastTick = performance.now(); tick(); })
+init().then(() => { lastTick = performance.now(); tick(); defaultCardFiles(); })
   .catch(err => postMessage({ type: 'error', text: 'Could not start the emulator: ' + err.message }));
