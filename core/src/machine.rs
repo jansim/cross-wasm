@@ -211,7 +211,7 @@ impl Machine {
             if self.sys.p.sleep_req {
                 self.sys.p.sleep_req = false;
                 self.sleeping = true;
-                let pcs = format!("sleep requested: core0 pc {:08x} core1 pc {:08x}", self.cpus[0].pc, self.cpus[1].pc);
+                let pcs = format!("sleep requested: core0 pc {:08x} core1 pc {:08x} wake_ena {:x} ext1 {:08x} ext0 {:08x}", self.cpus[0].pc, self.cpus[1].pc, self.sys.p.get(0x6000_803C) >> 15, self.sys.p.get(0x6000_80E0), self.sys.p.get(0x6000_84BC));
                 self.sys.p.trace.push(pcs);
                 continue;
             }
@@ -294,10 +294,38 @@ impl Machine {
         self.sys.p.gpio_update();
         self.sys.p.irq_dirty = true;
         if self.sleeping && !high {
-            // wake from deep sleep
-            self.sleeping = false;
-            let _ = self.reset(5);
+            self.wake(pin);
         }
+    }
+
+    /// A button went down during deep sleep. If the firmware armed EXT0/EXT1
+    /// wakeup, only those pins wake it, and the wakeup cause (and the EXT1
+    /// status) read after the restart say which one: firmware such as the stock
+    /// Xteink one goes straight back to sleep after an unexplained wake. Without
+    /// either source armed any button wakes the device, with no cause.
+    fn wake(&mut self, pin: u32) {
+        const RTC_CNTL: u32 = 0x6000_8000;
+        const EXT0: u32 = 1 << 0;
+        const EXT1: u32 = 1 << 1;
+        let p = &self.sys.p;
+        let ena = p.get(RTC_CNTL + 0x3C) >> 15; // WAKEUP_STATE: WAKEUP_ENA
+        let ext1_sel = p.get(RTC_CNTL + 0xE0) & 0x3F_FFFF; // EXT_WAKEUP1: SEL (RTC GPIO n = GPIO n)
+        let (cause, ext1_status) = if ena & EXT1 != 0 && pin < 22 && ext1_sel & (1 << pin) != 0 {
+            (EXT1, 1 << pin)
+        } else if ena & EXT0 != 0 {
+            (EXT0, 0)
+        } else if ena & EXT1 != 0 {
+            return; // not one of the armed pins
+        } else {
+            (0, 0)
+        };
+        self.sleeping = false;
+        if let Err(e) = self.reset(5) {
+            self.halted = Some(e);
+            return;
+        }
+        self.sys.p.set(RTC_CNTL + 0x130, cause); // SLP_WAKEUP_CAUSE
+        self.sys.p.set(RTC_CNTL + 0xE4, ext1_status); // EXT_WAKEUP1_STATUS
     }
 
     /// Insert a freshly formatted, empty FAT32 card of `mib` MiB.
