@@ -25,7 +25,8 @@ checked in, so you can also serve `web/` without building anything.
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
 * **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
   [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
-  X3 use an ESP32-C3). It powers on only when Power is held for about 2 s, so after loading it,
+  X3 use an ESP32-C3). The start screen lists the current versions from Xteink's API with a
+  download link; Xteink's CDN doesn't allow other sites to fetch the file, so drop it in after. It powers on only when Power is held for about 2 s, so after loading it,
   hold P. On a fresh card it opens a factory menu over the language screen; Back closes it.
 * **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
   them to the card root, or drop folders (or use **Add folder**) to copy them with their

@@ -232,6 +232,39 @@ window.addEventListener('drop', (e) => {
     handleFiles(e.dataTransfer.files);
   }
 });
+// ---- official firmware picker (empty state) -----------------------------------
+// Xteink's public API lists the X4 Classic full-flash packages and allows any origin;
+// its CDN only allows xtcloud.xteink.com, so the file itself is offered as a download.
+
+const OFFICIAL_API = 'https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/history?model_code=ESP32S3_X4_CLA&lang=en&limit=50';
+const OFFICIAL_PAGE = 'https://eu.xteink.com/pages/firmware';
+
+async function loadOfficialVersions() {
+  const sel = $('official-ver'), dl = $('official-dl');
+  try {
+    const r = await fetch(OFFICIAL_API);
+    const j = await r.json();
+    const items = (j && j.success && j.data && j.data.items || []).filter((i) => i.download_url);
+    if (!items.length) throw new Error('no packages');
+    sel.innerHTML = '';
+    for (const i of items) {
+      const o = document.createElement('option');
+      o.value = i.download_url;
+      const mb = i.file_size ? ` · ${(i.file_size / 1048576).toFixed(1)} MB` : '';
+      o.textContent = `${i.version}${i.release_channel && i.release_channel !== 'public' ? ` (${i.release_channel})` : ''}${mb}`;
+      sel.append(o);
+    }
+    sel.disabled = items.length < 2;
+    const pick = () => { dl.href = sel.value; dl.removeAttribute('target'); };
+    sel.onchange = pick;
+    pick();
+  } catch {
+    sel.innerHTML = '<option>See xteink.com</option>';
+    dl.href = OFFICIAL_PAGE;
+  }
+}
+loadOfficialVersions();
+
 $('pick-fw').onchange = (e) => { handleFiles(e.target.files); e.target.value = ''; };
 $('pick-sd').onchange = (e) => { handleFiles(e.target.files, true); e.target.value = ''; };
 $('pick-dir').onchange = (e) => { handleFiles(e.target.files, true); e.target.value = ''; };

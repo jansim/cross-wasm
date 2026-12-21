@@ -75,6 +75,14 @@ kbd {
 }
 .drop-hint.hidden { display: none; }
 .drop-hint .big { font-size: 18px; font-weight: 600; }
+.official { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(0,0,0,.15); font-size: 13px; }
+.official p { margin: 6px 0; }
+.official-title { font-weight: 600; }
+.official-row { display: flex; gap: 8px; justify-content: center; align-items: center; }
+.official-row select { max-width: 230px; }
+.official-row .button { text-decoration: none; }
+.official-row .button.disabled { pointer-events: none; opacity: .5; }
+.official-note { color: #555; line-height: 1.4; }
 .link { color: var(--accent); text-decoration: underline; cursor: pointer; }
 .front { display: flex; justify-content: center; gap: 10px; margin-top: 14px; }
 .btn {
