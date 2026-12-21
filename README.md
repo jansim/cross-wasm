@@ -25,9 +25,7 @@ checked in, so you can also serve `web/` without building anything.
   the device) to download and boot the X4 Classic build (`crosspoint-<version>-x4c.bin`) of the
   newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases).
   Links work too: `?firmware=latest` boots the latest release when the page opens, and
-  `?firmware=v2.1.0` boots a given tag. The page asks the GitHub API for the release; when the
-  browser can't download the file from GitHub directly, it falls back to the copy the Pages
-  deployment keeps in `firmware/` (refreshed daily).
+  `?firmware=v2.1.0` boots a given tag. The firmware is downloaded straight from GitHub.
 * **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
 * **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
@@ -54,8 +52,7 @@ are still written to `<plugin>/events.jsonl`, which you can download from the fi
 ### GitHub Pages
 
 `.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
-to `main`, and once a day to pick up new CrossPoint releases: it puts the latest release's
-X4 Classic build in `web/firmware/`. Set the repository's Pages source to "GitHub Actions" once
+to `main`. Set the repository's Pages source to "GitHub Actions" once
 (Settings → Pages → Build and deployment).
 
 ### Command-line runner
