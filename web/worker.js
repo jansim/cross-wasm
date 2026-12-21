@@ -150,7 +150,7 @@ async function load(fw, board) {
 // Whether the stock Xteink firmware's first-run setup is still to be done:
 // the page then offers to skip it.
 function sendSetup() {
-  postMessage({ type: 'setup', pending: !!x.xt_setup_pending() });
+  postMessage({ type: 'setup', pending: !!x.xt_setup_pending?.() });
 }
 
 function sendFrame() {
@@ -275,7 +275,7 @@ onmessage = (e) => {
       break;
     case 'skipsetup':
       if (!loaded) break;
-      if (x.xt_skip_setup() !== 0) {
+      if (!x.xt_skip_setup || x.xt_skip_setup() !== 0) {
         postMessage({ type: 'error', text: 'Could not skip the setup: no room in the firmware\'s settings (NVS).' });
         break;
       }

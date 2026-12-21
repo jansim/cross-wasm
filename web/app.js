@@ -24,7 +24,9 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('screen');
 const ctx = canvas.getContext('2d');
 const consoleEl = $('console');
-const worker = new Worker('worker.js');
+// The query string keeps the worker in step with this page after a deploy:
+// Firefox serves a cached worker script even on a hard reload.
+const worker = new Worker('worker.js?v=' + Date.now());
 
 let ready = false;
 let loaded = false;

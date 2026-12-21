@@ -76,8 +76,10 @@ impl Machine {
 
     pub fn load_firmware(&mut self, file: &[u8]) -> Result<(), String> {
         loader::install(&mut self.sys, file)?;
-        // the stock firmware's names for its setup screens
-        self.stock_setup = file.windows(9).any(|w| w == b"oobe_skip");
+        // the stock firmware: its name for the setup-skip screen, or its model
+        // tags (CrossPoint and its forks carry neither)
+        const MARKS: [&[u8]; 3] = [b"oobe_skip", b"ESP32S3_X4_CLA", b"ESP32S3_X4_TL"];
+        self.stock_setup = MARKS.iter().any(|m| file.windows(m.len()).any(|w| w == *m));
         Ok(())
     }
 
