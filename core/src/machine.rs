@@ -1,0 +1,232 @@
+//! The whole device: two Xtensa cores + system bus, with a cycle-based scheduler.
+
+use crate::bus::Sys;
+use crate::cpu::{Cpu, PS, VECBASE, WINDOWBASE, WINDOWSTART};
+use crate::loader;
+use crate::periph::CPU_HZ;
+
+pub const QUANTUM: u32 = 400;
+
+pub struct Machine {
+    pub cpus: [Cpu; 2],
+    pub sys: Sys,
+    pub rom_blob: Vec<u8>,
+    pub booted: bool,
+    pub halted: Option<String>,
+    pub sleeping: bool,
+    pub restarts: u32,
+    pub idle_cycles: u64,
+}
+
+impl Machine {
+    pub fn new(rom_blob: &[u8]) -> Result<Self, String> {
+        let mut sys = Sys::new(loader::FLASH_SIZE, 8 << 20);
+        loader::load_rom(&mut sys, rom_blob)?;
+        Ok(Machine {
+            cpus: [Cpu::new(0), Cpu::new(1)],
+            sys,
+            rom_blob: rom_blob.to_vec(),
+            booted: false,
+            halted: None,
+            sleeping: false,
+            restarts: 0,
+            idle_cycles: 0,
+        })
+    }
+
+    pub fn load_firmware(&mut self, file: &[u8]) -> Result<(), String> {
+        loader::install(&mut self.sys, file)
+    }
+
+    /// Reset everything except flash, the SD card and RTC slow memory, then boot.
+    pub fn reset(&mut self, reason: u32) -> Result<(), String> {
+        let flash = std::mem::take(&mut self.sys.flash);
+        let rtc_slow = std::mem::take(&mut self.sys.rtc_slow);
+        let rtc_fast = std::mem::take(&mut self.sys.rtc_fast);
+        let old_p = std::mem::replace(&mut self.sys.p, crate::periph::Periph::new());
+        let mut sys = Sys::new(0, 8 << 20);
+        sys.flash = flash;
+        if reason != 1 {
+            sys.rtc_slow = rtc_slow;
+            sys.rtc_fast = rtc_fast;
+        }
+        loader::load_rom(&mut sys, &self.rom_blob)?;
+        // carry over persistent peripheral state
+        sys.p.sd = old_p.sd;
+        sys.p.display.visible = old_p.display.visible;
+        sys.p.display.frame = old_p.display.frame + 1;
+        sys.p.gpio_ext = old_p.gpio_ext;
+        sys.p.cycles = old_p.cycles;
+        sys.p.reset_reason = reason;
+        sys.p.log_unknown = old_p.log_unknown;
+        sys.p.flash_chip.dirty = old_p.flash_chip.dirty;
+        self.sys = sys;
+        self.cpus = [Cpu::new(0), Cpu::new(1)];
+        self.halted = None;
+        self.sleeping = false;
+        self.boot()
+    }
+
+    pub fn boot(&mut self) -> Result<(), String> {
+        let part = loader::boot_partition(&self.sys);
+        let info = loader::boot(&mut self.sys, part)?;
+        let c = &mut self.cpus[0];
+        c.reset();
+        c.pc = info.entry;
+        c.sr[PS] = 0x0004_0000 | 0x0; // WOE
+        c.sr[WINDOWBASE] = 0;
+        c.sr[WINDOWSTART] = 1;
+        c.sr[VECBASE] = 0x4000_0000;
+        c.set_a(1, 0x3FCE_B700);
+        c.stalled = false;
+        // ROM's ets_printf reaches the console through a putc pointer
+        self.cpus[1].stalled = true;
+        self.booted = true;
+        Ok(())
+    }
+
+    fn start_core1(&mut self, pc: u32) {
+        let cc = self.cpus[0].ccount;
+        let c = &mut self.cpus[1];
+        c.reset();
+        c.pc = pc;
+        c.sr[PS] = 0x0004_0000;
+        c.sr[VECBASE] = 0x4000_0000;
+        c.set_a(1, 0x3FCE_D700);
+        c.stalled = false;
+        c.ccount = cc;
+        self.sys.p.core1_running = true;
+    }
+
+    pub fn sync_irqs(&mut self) {
+        let p = &mut self.sys.p;
+        if p.irq_dirty {
+            p.irq_dirty = false;
+            p.update_sources();
+            for i in 0..2 {
+                let lines = p.cpu_lines(i);
+                let c = &mut self.cpus[i];
+                if c.int_level != lines {
+                    // latch edge-type lines
+                    let rising = lines & !c.int_level;
+                    c.int_latched |= rising & ((1 << 10) | (1 << 22) | (1 << 28) | (1 << 30));
+                    c.int_level = lines & !((1 << 10) | (1 << 22) | (1 << 28) | (1 << 30));
+                    c.irq_check = true;
+                }
+            }
+        }
+    }
+
+    /// Run for up to `budget` CPU cycles of emulated time. Returns cycles advanced.
+    pub fn run(&mut self, budget: u64) -> u64 {
+        if !self.booted || self.halted.is_some() {
+            return 0;
+        }
+        let start = self.sys.p.cycles;
+        let end = start + budget;
+        while self.sys.p.cycles < end {
+            if self.sleeping {
+                // deep sleep: time passes until a wake button
+                self.sys.p.cycles = end;
+                break;
+            }
+            let q = QUANTUM;
+            let mut all_idle = true;
+            for i in 0..2 {
+                if self.cpus[i].stalled {
+                    continue;
+                }
+                let mut done = 0;
+                while done < q {
+                    let n = self.cpus[i].run(&mut self.sys, q - done);
+                    done += n;
+                    self.sync_irqs();
+                    let c = &mut self.cpus[i];
+                    if c.waiting || c.stalled {
+                        if c.irq_check && c.waiting && n > 0 {
+                            // an interrupt may wake it right away
+                            continue;
+                        }
+                        c.advance_idle(q - done);
+                        break;
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let c = &self.cpus[i];
+                if done >= q || !c.waiting {
+                    all_idle = false;
+                }
+            }
+            self.sys.p.cycles += q as u64;
+            self.sys.p.tick();
+            self.sync_irqs();
+            if self.sys.p.core1_start.is_some() {
+                // the ROM on core1 spins until the boot address register is set
+                let pc = self.sys.p.get(0x600C_0004);
+                if pc != 0 {
+                    self.sys.p.core1_start = None;
+                    self.start_core1(pc);
+                    all_idle = false;
+                }
+            }
+            if let Some(reason) = self.sys.p.restart_req.take() {
+                self.restarts += 1;
+                if let Err(e) = self.reset(reason) {
+                    self.halted = Some(e);
+                    break;
+                }
+                continue;
+            }
+            if self.sys.p.sleep_req {
+                self.sys.p.sleep_req = false;
+                self.sleeping = true;
+                continue;
+            }
+            if all_idle {
+                // fast-forward to the next event
+                let mut d = self.sys.p.cycles_to_next_event();
+                for c in &self.cpus {
+                    if !c.stalled {
+                        d = d.min(c.cycles_to_ccompare() as u64);
+                    }
+                }
+                let d = d.min(end.saturating_sub(self.sys.p.cycles)).min(CPU_HZ);
+                if d > q as u64 {
+                    let skip = d - q as u64;
+                    self.sys.p.cycles += skip;
+                    self.idle_cycles += skip;
+                    for c in self.cpus.iter_mut() {
+                        if !c.stalled {
+                            c.advance_idle(skip as u32);
+                        }
+                    }
+                    self.sys.p.tick();
+                    self.sync_irqs();
+                }
+            }
+        }
+        self.sys.p.cycles - start
+    }
+
+    /// Set the level of an external GPIO input (buttons are active-low).
+    pub fn set_gpio_input(&mut self, pin: u32, high: bool) {
+        if high {
+            self.sys.p.gpio_ext |= 1 << pin;
+        } else {
+            self.sys.p.gpio_ext &= !(1u64 << pin);
+        }
+        self.sys.p.gpio_update();
+        self.sys.p.irq_dirty = true;
+        if self.sleeping && !high {
+            // wake from deep sleep
+            self.sleeping = false;
+            let _ = self.reset(5);
+        }
+    }
+
+    pub fn take_console(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.sys.p.console)
+    }
+}
