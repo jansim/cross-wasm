@@ -15,13 +15,12 @@ let statT = 0, statInsns = 0, statEmu = 0;
 const MIN_GAP = 0.08 * HZ;
 let pending = [];         // {pin, down, at}
 let lastEventAt = 0;
-// The stock Xteink firmware only stays on if Power is held for about 2 s after
-// it is switched on (otherwise it goes straight back to deep sleep), so after
-// loading or restarting it the worker holds Power for the user.
+// The device is switched on by holding Power, and firmwares check that it is
+// held: the stock Xteink firmware and CrossInk go straight back to deep sleep
+// after a short press. So after loading or restarting a firmware the worker
+// holds Power for the user, as a person switching the device on would.
 const POWER_PIN = 3;
 const POWER_ON_HOLD = 2.5 * HZ;
-const STOCK_MARKER = '/sdcard/XTData/';
-let autoPower = false;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -85,23 +84,13 @@ function localUnixTime() {
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
 }
 
-function contains(bytes, text) {
-  const t = enc.encode(text), first = t[0];
-  outer: for (let i = bytes.indexOf(first); i >= 0 && i <= bytes.length - t.length; i = bytes.indexOf(first, i + 1)) {
-    for (let j = 1; j < t.length; j++) if (bytes[i + j] !== t[j]) continue outer;
-    return true;
-  }
-  return false;
-}
-
-// Hold Power from now on for POWER_ON_HOLD (stock firmware only).
+// Hold Power from now on for POWER_ON_HOLD.
 function powerOn() {
   pending = []; lastEventAt = 0; powerHeldUntil = 0;
-  if (!autoPower) return;
   const now = nowCycles();
   pending.push({ pin: POWER_PIN, down: true, at: now }, { pin: POWER_PIN, down: false, at: now + POWER_ON_HOLD });
   lastEventAt = now + POWER_ON_HOLD;
-  postMessage({ type: 'console', text: '[emulator] holding Power for 2.5 s to switch the Xteink firmware on\n' });
+  postMessage({ type: 'console', text: '[emulator] holding Power for 2.5 s to switch the device on\n' });
 }
 
 // Power-cycle the device (keeps flash and the SD card).
@@ -117,7 +106,6 @@ async function load(fw) {
   const fresh = !loaded;
   const files = fresh ? await defaultCardFiles() : [];
   const bytes = new Uint8Array(fw);
-  autoPower = contains(bytes, STOCK_MARKER);
   const [p, n] = put(bytes);
   const r = x.xt_load(p, n, 2048);
   x.xt_free(p, n);
@@ -171,9 +159,9 @@ let powerHeldUntil = 0;   // a wake press is held at least until then
 
 function queueButton(pin, down) {
   let at = Math.max(nowCycles(), lastEventAt + MIN_GAP);
-  if (autoPower && pin === POWER_PIN) {
-    // Waking the stock firmware also needs Power held for about 2 s, so a
-    // press while it is off (in deep sleep) is held that long.
+  if (pin === POWER_PIN) {
+    // Waking from deep sleep also needs Power held, so a press while the
+    // device is off is held for POWER_ON_HOLD.
     if (down && x.xt_status() & 2) powerHeldUntil = at + POWER_ON_HOLD;
     else if (!down) { at = Math.max(at, powerHeldUntil); powerHeldUntil = 0; }
   }
