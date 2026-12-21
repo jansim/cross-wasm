@@ -24,8 +24,11 @@ checked in, so you can also serve `web/` without building anything.
 * **Latest release:** click **Load the latest CrossPoint release** (or **Latest release** under
   the device) to download and boot the X4 Classic build (`crosspoint-<version>-x4c.bin`) of the
   newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases).
-  Links work too: `?firmware=latest` boots the latest release when the page opens, and
-  `?firmware=v2.1.0` boots a given tag. The firmware is downloaded straight from GitHub.
+  Links work too: `?firmware=latest` boots the latest release when the page opens. Browsers
+  can't download release files from GitHub (they are served without CORS headers), so the page
+  loads the copy the Pages deployment keeps in `firmware/` (updated on each deploy); `?firmware=<tag>`
+  works only for that tag. Served locally, `web/firmware/` is empty unless you fill it the way
+  the workflow does; drop the `-x4c.bin` from the releases page instead.
 * **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
 * **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
@@ -52,7 +55,10 @@ are still written to `<plugin>/events.jsonl`, which you can download from the fi
 ### GitHub Pages
 
 `.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
-to `main`. Set the repository's Pages source to "GitHub Actions" once
+to `main` (or a manual run). Each deploy puts the latest CrossPoint release's X4 Classic build in
+`web/firmware/`; the file is kept in the Actions cache by release tag, so it is only downloaded
+again when a new release is out. A new release reaches the page with the next deploy.
+Set the repository's Pages source to "GitHub Actions" once
 (Settings → Pages → Build and deployment).
 
 ### Command-line runner

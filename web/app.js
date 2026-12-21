@@ -247,10 +247,13 @@ $('pick-img').onchange = async (e) => {
 // ---- CrossPoint releases -----------------------------------------------------
 
 // Releases attach one app image per device; the X4 Classic build is
-// crosspoint-<version>-x4c.bin. It is looked up with the GitHub API and
-// downloaded through the API's asset endpoint.
+// crosspoint-<version>-x4c.bin. A page can't download it from GitHub: the
+// release files (and the API's asset endpoint, which redirects to them) are
+// served from release-assets.githubusercontent.com without CORS headers, so
+// the browser blocks the response. The Pages deployment therefore keeps a
+// copy of the latest release's build under firmware/, updated on each
+// deploy (see .github/workflows/pages.yml).
 const REPO = 'crosspoint-reader/crosspoint-reader';
-const ASSET = /^crosspoint-.*-x4c\.bin$/;
 let fetching = false;
 const readyWaiters = [];  // resolved when the worker is ready
 
@@ -260,20 +263,21 @@ async function getJson(url) {
   return r.json();
 }
 
-async function getBin(url, headers = {}) {
-  const r = await fetch(url, { headers });
+async function getBin(url) {
+  const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.arrayBuffer();
 }
 
-// The release with the given tag from the GitHub API, or the latest one.
-async function githubRelease(tag) {
-  const rel = await getJson(`https://api.github.com/repos/${REPO}/releases/` +
-    (tag === 'latest' ? 'latest' : 'tags/' + encodeURIComponent(tag)));
-  const asset = rel.assets.find(a => ASSET.test(a.name));
-  if (!asset) throw new Error(`release ${rel.tag_name} has no X4 Classic (x4c) build`);
-  return { tag: rel.tag_name, name: asset.name, url: asset.url };
+// The copy of the latest release deployed with this page: {tag, name, file}.
+async function mirroredRelease() {
+  let m;
+  try { m = await getJson('firmware/latest.json'); }
+  catch { throw new Error('this deployment has no copy of the latest release'); }
+  return { tag: m.tag, name: m.name, file: 'firmware/' + m.name };
 }
+
+const sameTag = (a, b) => a.replace(/^v/i, '') === b.replace(/^v/i, '');
 
 async function loadRelease(tag = 'latest') {
   if (fetching) return;
@@ -284,9 +288,12 @@ async function loadRelease(tag = 'latest') {
   toast(`Looking up ${label}…`);
   try {
     if (!ready) await new Promise(res => { readyWaiters.push(res); });
-    const got = await githubRelease(tag);
+    const got = await mirroredRelease();
+    if (tag !== 'latest' && !sameTag(tag, got.tag)) {
+      throw new Error(`only the latest release (${got.tag}) can be loaded from here`);
+    }
     toast(`Downloading ${got.name}…`);
-    const data = await getBin(got.url, { Accept: 'application/octet-stream' });
+    const data = await getBin(got.file);
     log(`[emulator] loading ${got.name} (CrossPoint ${got.tag}, ${fmtSize(data.byteLength)})\n`);
     $('latest-info').textContent = `CrossPoint ${got.tag}`;
     worker.postMessage({ type: 'load', data }, [data]);
