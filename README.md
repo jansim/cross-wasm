@@ -30,13 +30,15 @@ checked in, so you can also serve `web/` without building anything.
   works only for that tag. Served locally, `web/firmware/` is empty unless you fill it with
   `tools/mirror-firmware.sh` the way the workflow does; drop the `-x4c.bin` from the releases page instead.
 * **Forks:** the same dropdown loads the latest release of CrossPoint forks:
-  [CrossInk](https://github.com/uxjulia/CrossInk) (its `firmware-x4-classic-v<version>.bin`) and
+  [CrossInk](https://github.com/uxjulia/CrossInk) (its `firmware-x4-classic-v<version>.bin`),
+  [Witchhunt](https://github.com/jpirnay/witchhunt-reader) (`firmware-x4c.bin`) and
   [CrossPlay](https://github.com/ma-r-s/crossplay). CrossPlay publishes no X4 Classic build, so this
   is its X4 Pro build (`crossplay-<tag>-x4pro-full.bin`), which expects a touchscreen and frontlight
-  the emulator doesn't have. Links: `?firmware=crossink`, `?firmware=crossplay`, or
+  the emulator doesn't have. Links: `?firmware=crossink`, `?firmware=witchhunt`, `?firmware=crossplay`, or
   `?firmware=crossink:<tag>` (again only the latest tag). **Latest release** under the device reloads
   the latest release of whichever of these is running. To add a fork, add it to `web/firmwares.json`
-  (id, name, repository and a regex for its release file).
+  (id, name, repository and a regex for its release file). Only ESP32-S3 builds run, so forks that
+  build only for the X4 and X3 (ESP32-C3), such as [Inx](https://github.com/obijuankenobiii/inx), can't be added.
 * **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
 * **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
