@@ -1,6 +1,7 @@
 //! Plain C ABI for the browser build (no wasm-bindgen): the JS side copies
 //! data into memory obtained from `xt_alloc` and reads results out of a
-//! shared staging buffer (`xt_buf_ptr` / the returned length).
+//! shared staging buffer (`xt_buf_ptr`, with its length returned by the call
+//! that filled it or by `xt_buf_len`).
 
 use crate::machine::Machine;
 use std::cell::RefCell;
@@ -53,6 +54,12 @@ pub unsafe extern "C" fn xt_free(p: *mut u8, n: u32) {
 #[no_mangle]
 pub extern "C" fn xt_buf_ptr() -> *const u8 {
     BUF.with(|b| b.borrow().as_ptr())
+}
+
+/// Length of the staging buffer: e.g. the error text after a -1 return.
+#[no_mangle]
+pub extern "C" fn xt_buf_len() -> u32 {
+    BUF.with(|b| b.borrow().len() as u32)
 }
 
 #[no_mangle]
