@@ -98,19 +98,25 @@ a.button { text-decoration: none; display: inline-block; }
   touch-action: none;
 }
 .btn:active, .btn.pressed { background: #55555b; transform: translateY(1px); }
+/* Side keys as on the X4 Classic: Power on the top edge near the right
+   corner, and a page key at the top of each long edge (Up on the left,
+   Down on the right). */
 .btn.side {
   position: absolute;
-  right: -14px;
   min-width: 0;
   width: 14px;
   height: 56px;
   padding: 0;
   font-size: 8px;
-  border-radius: 0 6px 6px 0;
 }
-.btn.side.power { top: 40px; height: 34px; }
-.btn.side.up { top: 120px; }
-.btn.side.down { top: 182px; }
+.btn.side.up { left: -14px; top: 48px; border-radius: 6px 0 0 6px; }
+.btn.side.down { right: -14px; top: 48px; border-radius: 0 6px 6px 0; }
+.btn.side.power {
+  top: -12px; right: 48px;
+  width: 44px; height: 12px;
+  border-radius: 6px 6px 0 0;
+  line-height: 1;
+}
 
 .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-height: 18px; }
