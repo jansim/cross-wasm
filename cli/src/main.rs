@@ -129,11 +129,17 @@ fn main() {
         m.sys.p.display.chip_rev = r;
     }
     let fw_bytes = std::fs::read(&fw).unwrap();
+    let detected = Board::detect(&fw_bytes);
     let board = match board_arg.as_str() {
         "x4c" | "classic" => Board::X4Classic,
         "x4pro" | "pro" => Board::X4Pro,
-        _ => Board::detect(&fw_bytes).unwrap_or_default(),
+        _ => detected.unwrap_or_default(),
     };
+    // a device only runs firmware built for it
+    if let Some(d) = detected.filter(|&d| d != board) {
+        eprintln!("{} is built for the {}, not the {}", fw, d.name(), board.name());
+        std::process::exit(1);
+    }
     eprintln!("board: {}", board.name());
     m.set_board(board);
     m.load_firmware(&fw_bytes).unwrap();

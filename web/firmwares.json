@@ -1,0 +1,50 @@
+{
+  "comment": "Firmwares whose latest release the Pages deployment mirrors into firmware/<id>/ (see .github/workflows/pages.yml) and the start screen offers. asset is a jq regex for the release file; the first match wins.",
+  "firmwares": [
+    {
+      "id": "crosspoint",
+      "name": "CrossPoint",
+      "repo": "crosspoint-reader/crosspoint-reader",
+      "asset": [
+        "^crosspoint-.*-x4c\\.bin$"
+      ]
+    },
+    {
+      "id": "crosspoint-x4pro",
+      "name": "CrossPoint",
+      "repo": "crosspoint-reader/crosspoint-reader",
+      "asset": [
+        "^crosspoint-.*-x4pro\\.bin$"
+      ],
+      "board": "X4 Pro"
+    },
+    {
+      "id": "crossink",
+      "name": "CrossInk",
+      "repo": "uxjulia/CrossInk",
+      "asset": [
+        "^firmware-x4-classic-v.*\\.bin$"
+      ]
+    },
+    {
+      "id": "witchhunt",
+      "name": "Witchhunt",
+      "repo": "jpirnay/witchhunt-reader",
+      "asset": [
+        "^firmware-x4c\\.bin$",
+        "^full-install-x4c\\.bin$"
+      ]
+    },
+    {
+      "id": "crossplay",
+      "name": "CrossPlay",
+      "repo": "ma-r-s/crossplay",
+      "asset": [
+        "^crossplay-.*-x4pro-full\\.bin$",
+        "^firmware\\.bin$"
+      ],
+      "board": "X4 Pro",
+      "note": "CrossPlay has no X4 Classic build; this is its X4 Pro build. It runs as an X4 Pro, with the touchscreen; the frontlight is not emulated."
+    }
+  ]
+}

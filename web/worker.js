@@ -16,8 +16,14 @@ let statT = 0, statInsns = 0, statEmu = 0;
 const MIN_GAP = 0.08 * HZ;
 let pending = [];         // {apply, at}
 let lastEventAt = 0;
-let firmware = null;      // the loaded image, to reload it as another device
 const BOARDS = ['X4 Classic', 'X4 Pro'];
+// The stock Xteink firmware only stays on if Power is held for about 2 s after
+// it is switched on (otherwise it goes straight back to deep sleep), so after
+// loading or restarting it the worker holds Power for the user.
+const POWER_PIN = 3;
+const POWER_ON_HOLD = 2.5 * HZ;
+const STOCK_MARKER = '/sdcard/XTData/';
+let autoPower = false;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -44,24 +50,103 @@ async function init() {
   postMessage({ type: 'ready' });
 }
 
+// Files for the card inserted when the page opens, listed in sd/index.json
+// (e.g. sd/Books/<book>.epub goes to /Books/<book>.epub). Fetched once.
+let defaultCard = null;
+function defaultCardFiles() {
+  defaultCard ??= (async () => {
+    try {
+      const r = await fetch('sd/index.json');
+      if (!r.ok) return [];
+      const { files = [] } = await r.json();
+      const out = [];
+      for (const path of files) {
+        const f = await fetch('sd/' + path.split('/').map(encodeURIComponent).join('/'));
+        if (f.ok) out.push({ path: '/' + path, data: new Uint8Array(await f.arrayBuffer()) });
+        else postMessage({ type: 'console', text: `[emulator] could not fetch default card file ${path}: ${f.status}\n` });
+      }
+      return out;
+    } catch (err) {
+      postMessage({ type: 'console', text: `[emulator] could not fetch the default card files: ${err.message}\n` });
+      return [];
+    }
+  })();
+  return defaultCard;
+}
+
+function writeFile(path, data) {
+  const [pp, pn] = put(enc.encode(path));
+  const [dp, dn] = put(data);
+  const r = x.xt_sd_write(pp, pn, dp, dn);
+  x.xt_free(pp, pn); x.xt_free(dp, dn);
+  return r;
+}
+
 function localUnixTime() {
   const d = new Date();
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
 }
 
-// board: 0 = X4 Classic, 1 = X4 Pro, 'auto' = from the image.
-function load(fw, board) {
-  firmware = fw;
-  const [p, n] = put(new Uint8Array(fw));
+function contains(bytes, text) {
+  const t = enc.encode(text), first = t[0];
+  outer: for (let i = bytes.indexOf(first); i >= 0 && i <= bytes.length - t.length; i = bytes.indexOf(first, i + 1)) {
+    for (let j = 1; j < t.length; j++) if (bytes[i + j] !== t[j]) continue outer;
+    return true;
+  }
+  return false;
+}
+
+// Hold Power from now on for POWER_ON_HOLD (stock firmware only).
+function powerOn() {
+  pending = []; lastEventAt = 0; powerHeldUntil = 0;
+  if (!autoPower) return;
+  const now = nowCycles();
+  pending.push({ apply: () => x.xt_button(POWER_PIN, 1), at: now },
+    { apply: () => x.xt_button(POWER_PIN, 0), at: now + POWER_ON_HOLD });
+  lastEventAt = now + POWER_ON_HOLD;
+  postMessage({ type: 'console', text: '[emulator] holding Power for 2.5 s to switch the Xteink firmware on\n' });
+}
+
+// Power-cycle the device (keeps flash and the SD card).
+function restart() {
+  x.xt_reset();
+  x.xt_set_time(localUnixTime());
+  lastFrame = -1;
+  powerOn();
+}
+
+// board: 0 = X4 Classic, 1 = X4 Pro, 'auto' = from the image. A device only
+// runs firmware built for it: an image that names the other board is refused.
+async function load(fw, board) {
+  {
+    const [p, n] = put(new Uint8Array(fw));
+    const built = x.xt_detect(p, n);
+    x.xt_free(p, n);
+    if (board !== 'auto' && built !== 255 && built !== board) {
+      postMessage({ type: 'error', text: `This firmware is built for the ${BOARDS[built]}, not the ${BOARDS[board]}. Set Device to ${BOARDS[built]} or Auto to run it.` });
+      return;
+    }
+  }
+  // The first firmware gets a new card; later ones keep it.
+  const fresh = !loaded;
+  const files = fresh ? await defaultCardFiles() : [];
+  const bytes = new Uint8Array(fw);
+  autoPower = contains(bytes, STOCK_MARKER);
+  const [p, n] = put(bytes);
   const r = x.xt_load(p, n, 2048, board === 'auto' ? 255 : board);
   x.xt_free(p, n);
   if (r !== 0) {
     postMessage({ type: 'error', text: 'Could not load firmware: ' + bufText() });
     return;
   }
+  // Nothing has run yet, so the firmware finds these files when it mounts the card.
+  for (const f of files) {
+    if (writeFile(f.path, f.data) !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
+  }
+  if (files.length) postMessage({ type: 'console', text: `[emulator] inserted a card with ${files.map(f => f.path).join(', ')}\n` });
   x.xt_set_time(localUnixTime());
   loaded = true;
-  pending = []; lastEventAt = 0;
+  powerOn();
   lastFrame = -1;
   debt = 0;
   lastTick = performance.now();
@@ -98,8 +183,18 @@ function sendFiles() {
 
 function nowCycles() { return x.xt_time() * HZ; }
 
-function queue(apply, gap = MIN_GAP) {
-  const at = Math.max(nowCycles(), lastEventAt + gap);
+let powerHeldUntil = 0;   // a wake press is held at least until then
+
+// Queue an input change; `pin`/`down` name a button, for the stock firmware's
+// Power handling.
+function queue(apply, gap = MIN_GAP, pin = -1, down = false) {
+  let at = Math.max(nowCycles(), lastEventAt + gap);
+  if (autoPower && pin === POWER_PIN) {
+    // Waking the stock firmware also needs Power held for about 2 s, so a
+    // press while it is off (in deep sleep) is held that long.
+    if (down && x.xt_status() & 2) powerHeldUntil = at + POWER_ON_HOLD;
+    else if (!down) { at = Math.max(at, powerHeldUntil); powerHeldUntil = 0; }
+  }
   lastEventAt = at;
   pending.push({ apply, at });
 }
@@ -170,13 +265,9 @@ onmessage = (e) => {
   const m = e.data;
   if (!x) return;
   switch (m.type) {
-    case 'load': load(m.data, m.board); break;
-    case 'board':
-      // the same firmware as another device (keeps the SD card)
-      if (firmware) load(firmware, m.board);
-      break;
+    case 'load': load(m.data, m.board); break;   // async: fetches the default card first
     case 'button':
-      if (loaded) queue(() => x.xt_button(m.pin, m.down ? 1 : 0));
+      if (loaded) queue(() => x.xt_button(m.pin, m.down ? 1 : 0), MIN_GAP, m.pin, m.down);
       break;
     case 'home':
       if (loaded) queue(() => x.xt_home(m.down ? 1 : 0));
@@ -186,25 +277,20 @@ onmessage = (e) => {
       if (loaded) queue(() => x.xt_touch(m.x, m.y, m.down ? 1 : 0), m.move ? 0 : MIN_GAP);
       break;
     case 'reset':
-      if (loaded) { x.xt_reset(); x.xt_set_time(localUnixTime()); lastFrame = -1; }
+      if (loaded) restart();
       break;
     case 'pause': paused = m.value; break;
     case 'speed': speed = m.value; debt = 0; break;
     case 'files': {
       if (!loaded) { postMessage({ type: 'error', text: 'Load a firmware first, then add files.' }); break; }
       for (const f of m.files) {
-        const [pp, pn] = put(enc.encode(f.path));
-        const [dp, dn] = put(new Uint8Array(f.data));
-        const r = x.xt_sd_write(pp, pn, dp, dn);
-        x.xt_free(pp, pn); x.xt_free(dp, dn);
+        const r = writeFile(f.path, new Uint8Array(f.data));
         if (r !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
         else postMessage({ type: 'console', text: `[emulator] copied ${f.path} (${f.data.byteLength} bytes) to SD card\n` });
       }
       // The firmware caches FAT and directory sectors of the mounted card, so
       // changing the card under it is like swapping cards: restart the device.
-      x.xt_reset();
-      x.xt_set_time(localUnixTime());
-      lastFrame = -1;
+      restart();
       postMessage({ type: 'console', text: '[emulator] restarted so the firmware sees the new files\n' });
       sendFiles();
       break;
@@ -214,14 +300,13 @@ onmessage = (e) => {
       const [p, n] = put(new Uint8Array(m.data));
       x.xt_sd_image(p, n);
       x.xt_free(p, n);
-      x.xt_reset();
-      x.xt_set_time(localUnixTime());
+      restart();
       postMessage({ type: 'console', text: `[emulator] inserted SD card image (${m.data.byteLength} bytes) and restarted\n` });
       sendFiles();
       break;
     }
     case 'format':
-      if (loaded) { x.xt_sd_format(2048); x.xt_reset(); x.xt_set_time(localUnixTime()); sendFiles(); }
+      if (loaded) { x.xt_sd_format(2048); restart(); sendFiles(); }
       break;
     case 'list': sendFiles(); break;
     case 'download': {
@@ -243,5 +328,5 @@ onmessage = (e) => {
   }
 };
 
-init().then(() => { lastTick = performance.now(); tick(); })
+init().then(() => { lastTick = performance.now(); tick(); defaultCardFiles(); })
   .catch(err => postMessage({ type: 'error', text: 'Could not start the emulator: ' + err.message }));

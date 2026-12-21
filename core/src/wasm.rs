@@ -177,6 +177,13 @@ pub extern "C" fn xt_button(pin: u32, pressed: u32) {
     with(|m| m.set_gpio_input(pin, pressed == 0), ())
 }
 
+/// The device a firmware image is built for, from the board names it
+/// carries: 0 = X4 Classic, 1 = X4 Pro, 255 = it names neither.
+#[no_mangle]
+pub unsafe extern "C" fn xt_detect(p: *const u8, n: u32) -> u32 {
+    Board::detect(bytes(p, n)).map(|b| b.id()).unwrap_or(255)
+}
+
 /// The emulated device: 0 = X4 Classic, 1 = X4 Pro.
 #[no_mangle]
 pub extern "C" fn xt_board() -> u32 {

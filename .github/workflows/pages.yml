@@ -32,67 +32,32 @@ jobs:
       - name: Build wasm
         run: ./build-web.sh
 
-      # Serve the latest CrossPoint X4 Classic and X4 Pro builds next to the page:
-      # browsers can't download GitHub release assets cross-origin. It is
-      # looked up on every deploy, but kept in the Actions cache under its
-      # tag and file name, so it is only downloaded when a new release is out.
-      - name: Find latest CrossPoint release
-        id: release
-        continue-on-error: true
+      # Serve the latest X4 Classic build of CrossPoint and the forks listed
+      # in web/firmwares.json next to the page: browsers can't download GitHub
+      # release assets cross-origin. The releases are looked up on every
+      # deploy, but the files are kept in the Actions cache under the set of
+      # tags and file names, so a build is only downloaded when it is new.
+      - name: Find latest firmware releases
+        id: releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          rel=$(gh api repos/crosspoint-reader/crosspoint-reader/releases/latest)
-          tag=$(jq -r .tag_name <<<"$rel")
-          name=$(jq -r '[.assets[].name | select(test("^crosspoint-.*-x4c\\.bin$"))][0] // empty' <<<"$rel")
-          pro=$(jq -r '[.assets[].name | select(test("^crosspoint-.*-x4pro\\.bin$"))][0] // empty' <<<"$rel")
-          test -n "$name"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "pro=$pro" >> "$GITHUB_OUTPUT"
+          tools/mirror-firmware.sh plan "$RUNNER_TEMP/firmware-plan.tsv"
+          echo "key=$(sha256sum "$RUNNER_TEMP/firmware-plan.tsv" | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore cached CrossPoint release
-        id: cache
-        if: steps.release.outcome == 'success'
+      - name: Restore cached firmware
         uses: actions/cache@v4
         with:
-          path: |
-            web/firmware/${{ steps.release.outputs.name }}
-            web/firmware/${{ steps.release.outputs.pro }}
-          key: crosspoint-${{ steps.release.outputs.tag }}-${{ steps.release.outputs.name }}-${{ steps.release.outputs.pro }}
+          path: web/firmware
+          key: firmware-${{ steps.releases.outputs.key }}
+          restore-keys: firmware-
 
-      - name: Download CrossPoint release
-        if: steps.release.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
-        continue-on-error: true
+      - name: Download new firmware releases
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
-          NAME: ${{ steps.release.outputs.name }}
-          PRO: ${{ steps.release.outputs.pro }}
         run: |
-          mkdir -p web/firmware
-          gh release download "$TAG" --repo crosspoint-reader/crosspoint-reader \
-            --pattern "$NAME" --dir web/firmware --clobber
-          if [ -n "$PRO" ]; then
-            gh release download "$TAG" --repo crosspoint-reader/crosspoint-reader \
-              --pattern "$PRO" --dir web/firmware --clobber
-          fi
-
-      - name: Describe mirrored release
-        if: steps.release.outcome == 'success'
-        env:
-          TAG: ${{ steps.release.outputs.tag }}
-          NAME: ${{ steps.release.outputs.name }}
-          PRO: ${{ steps.release.outputs.pro }}
-        run: |
-          if [ -f "web/firmware/$NAME" ]; then
-            # name: the X4 Classic build; pro: the X4 Pro build, when mirrored
-            if [ -n "$PRO" ] && [ -f "web/firmware/$PRO" ]; then pro="$PRO"; else pro=""; fi
-            jq -n --arg tag "$TAG" --arg name "$NAME" --arg pro "$pro" \
-              '{tag: $tag, name: $name} + (if $pro != "" then {pro: $pro} else {} end)' > web/firmware/latest.json
-            cat web/firmware/latest.json
-          fi
+          tools/mirror-firmware.sh fetch "$RUNNER_TEMP/firmware-plan.tsv"
+          ls -lR web/firmware
 
       - uses: actions/configure-pages@v5
 
