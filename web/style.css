@@ -118,6 +118,10 @@ a.button { text-decoration: none; display: inline-block; }
   border-radius: 6px 6px 0 0;
   line-height: 1;
 }
+.btn.home { min-width: 96px; border-radius: 15px; }
+/* X4 Classic: four front keys; X4 Pro: touchscreen and a Home key */
+body.pro .classic-only, body:not(.pro) .pro-only { display: none; }
+body.pro #screen { cursor: pointer; touch-action: none; }
 
 .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-height: 18px; }

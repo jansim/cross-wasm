@@ -1,6 +1,8 @@
 'use strict';
 
-// GPIO numbers of the X4 Classic buttons (active low)
+// GPIO numbers of the buttons (active low). The X4 Pro has only the two side
+// keys (up/down) and power; Back/Confirm come from the touchscreen and the
+// capacitive Home key ('home', not a GPIO).
 const PINS = { up: 0, down: 7, power: 3, left: 5, right: 2, confirm: 8, back: 9 };
 const KEYS = {
   ArrowUp: 'up', PageUp: 'up',
@@ -10,6 +12,13 @@ const KEYS = {
   Escape: 'back', Backspace: 'back',
   p: 'power', P: 'power',
 };
+const PRO_KEYS = {
+  ArrowUp: 'up', PageUp: 'up', ArrowLeft: 'up',
+  ArrowDown: 'down', PageDown: 'down', ArrowRight: 'down',
+  Escape: 'home', Backspace: 'home', h: 'home', H: 'home',
+  p: 'power', P: 'power',
+};
+const X4C = 0, X4PRO = 1;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('screen');
@@ -23,6 +32,26 @@ let paused = false;
 let landscape = false;
 let lastFrame = null;
 const held = new Set();
+let board = X4C;          // the device running (from the worker)
+
+// ---- device model ----------------------------------------------------------------
+
+// The device selector: 'auto' (from the firmware) or a board number.
+// ?device=x4pro / x4c preselects one.
+{
+  const want = (new URLSearchParams(location.search).get('device') || '').toLowerCase();
+  if (want === 'x4pro' || want === 'pro') $('model').value = String(X4PRO);
+  else if (want === 'x4c' || want === 'classic') $('model').value = String(X4C);
+}
+function modelChoice() {
+  const v = $('model').value;
+  return v === 'auto' ? 'auto' : +v;
+}
+function showBoard() {
+  const b = loaded ? board : modelChoice() === X4PRO ? X4PRO : X4C;
+  document.body.classList.toggle('pro', b === X4PRO);
+}
+showBoard();
 
 // ---- screen ----------------------------------------------------------------
 
@@ -99,7 +128,13 @@ worker.onmessage = (e) => {
   const m = e.data;
   switch (m.type) {
     case 'ready': ready = true; readyWaiters.splice(0).forEach(f => f()); break;
-    case 'loaded': setLoaded(); toast('Firmware loaded, booting…'); break;
+    case 'loaded':
+      for (const n of [...held]) press(n, false);
+      board = m.board;
+      setLoaded();
+      showBoard();
+      toast(`Firmware loaded as ${board === X4PRO ? 'X4 Pro' : 'X4 Classic'}, booting…`);
+      break;
     case 'frame': lastFrame = m; draw(); break;
     case 'console': log(m.text); break;
     case 'error': toast(m.text, true); log('[emulator] ' + m.text + '\n'); break;
@@ -191,7 +226,7 @@ async function handleFiles(list, forceSd = false) {
   const img = loose.find(it => /\.(img|iso)$/i.test(it.rel));
   if (fw) {
     const data = await fw.file.arrayBuffer();
-    worker.postMessage({ type: 'load', data }, [data]);
+    worker.postMessage({ type: 'load', data, board: modelChoice() }, [data]);
     log(`[emulator] loading ${fw.rel} (${fmtSize(fw.file.size)})\n`);
   }
   if (img) {
@@ -330,22 +365,37 @@ const firmwareById = (id) => firmwares.find(f => f.id === id);
 // ?firmware= value that loads a firmware's latest release
 const releaseHref = (id) => '?firmware=' + (id === 'crosspoint' ? 'latest' : id);
 
-// Fill the "Latest release" group of the picker from firmwares.json.
-const firmwaresLoaded = (async () => {
-  try {
-    const j = await getJson('firmwares.json');
-    if (Array.isArray(j.firmwares) && j.firmwares.length) firmwares = j.firmwares;
-  } catch { /* keep CrossPoint only */ }
+// The device a release is built for: firmwares.json "board", X4 Classic when unset.
+const fwBoard = (f) => (f.board === 'X4 Pro' ? X4PRO : X4C);
+const BOARD_NAMES = ['X4 Classic', 'X4 Pro'];
+
+// Fill the "Latest release" group of the picker from firmwares.json: with a
+// Device chosen, only the builds for it (and the official Xteink packages,
+// which are X4 Classic ones, only for the X4 Classic).
+function fillReleases() {
+  const choice = modelChoice();
   const group = $('fw-releases'), sel = $('fw-choice').value;
   group.innerHTML = '';
   for (const f of firmwares) {
+    if (choice !== 'auto' && fwBoard(f) !== choice) continue;
     const o = document.createElement('option');
     o.value = f.id;
     o.textContent = `${f.name} · latest release` + (f.board ? ` (${f.board} build)` : '');
     group.append(o);
   }
-  $('fw-choice').value = isRelease(sel) && firmwareById(sel) ? sel : firmwares[0].id;
+  const official = $('fw-official');
+  official.hidden = official.disabled = choice === X4PRO;
+  const keep = isRelease(sel) ? [...group.children].some(o => o.value === sel) : !official.disabled;
+  if (!keep) $('fw-choice').value = group.firstElementChild ? group.firstElementChild.value : '';
   updateFwChoice();
+}
+
+const firmwaresLoaded = (async () => {
+  try {
+    const j = await getJson('firmwares.json');
+    if (Array.isArray(j.firmwares) && j.firmwares.length) firmwares = j.firmwares;
+  } catch { /* keep CrossPoint only */ }
+  fillReleases();
 })();
 
 // The copy of a firmware's latest release deployed with this page: {tag, name, file}.
@@ -359,6 +409,7 @@ async function mirroredRelease(fw) {
 
 const sameTag = (a, b) => a.replace(/^v/i, '') === b.replace(/^v/i, '');
 
+
 // Load the latest release of firmware `id` (from firmwares.json); with a tag,
 // only if that is the latest one (the deployment keeps no other).
 async function loadRelease(id = 'crosspoint', tag = 'latest') {
@@ -367,11 +418,23 @@ async function loadRelease(id = 'crosspoint', tag = 'latest') {
   const btns = [$('latest'), $('latest-hint')];
   btns.forEach(b => b.classList.add('busy'));
   await firmwaresLoaded;
+  // CrossPoint: the build for the chosen Device
+  if (id === 'crosspoint' && modelChoice() === X4PRO && firmwareById('crosspoint-x4pro')) id = 'crosspoint-x4pro';
+  else if (id === 'crosspoint-x4pro' && modelChoice() === X4C) id = 'crosspoint';
   const fw = firmwareById(id) || { id, name: id, repo: '' };
+  let ok = false;
   const label = tag === 'latest' ? `the latest ${fw.name} release` : `${fw.name} ${tag}`;
   toast(`Looking up ${label}…`);
   try {
     if (!firmwareById(id)) throw new Error(`unknown firmware "${id}" (known: ${firmwares.map(f => f.id).join(', ')})`);
+    // a device only runs firmware built for it
+    const choice = modelChoice();
+    if (choice !== 'auto' && fwBoard(fw) !== choice) {
+      const e = new Error(`it is built for the ${BOARD_NAMES[fwBoard(fw)]}, not the ${BOARD_NAMES[choice]}; ` +
+        `set Device to ${BOARD_NAMES[fwBoard(fw)]} or Auto to run it`);
+      e.wrongBoard = true;
+      throw e;
+    }
     if (!ready) await new Promise(res => { readyWaiters.push(res); });
     const got = await mirroredRelease(fw);
     if (tag !== 'latest' && !sameTag(tag, got.tag)) {
@@ -385,15 +448,17 @@ async function loadRelease(id = 'crosspoint', tag = 'latest') {
     running = fw.id;
     $('latest').href = releaseHref(fw.id);
     $('latest').title = `Download and boot the latest ${fw.name} release`;
-    worker.postMessage({ type: 'load', data }, [data]);
+    worker.postMessage({ type: 'load', data, board: fwBoard(fw) }, [data]);
+    ok = true;
   } catch (err) {
     toast(`Could not load ${label}: ${err.message}`, true);
     log(`[emulator] could not load ${label}: ${err.message}\n` +
-      (fw.repo ? `[emulator] download it from https://github.com/${fw.repo}/releases and drop the .bin here\n` : ''));
+      (fw.repo && !err.wrongBoard ? `[emulator] download it from https://github.com/${fw.repo}/releases and drop the .bin here\n` : ''));
   } finally {
     fetching = false;
     btns.forEach(b => b.classList.remove('busy'));
   }
+  return ok;
 }
 
 for (const id of ['latest', 'latest-hint']) {
@@ -433,8 +498,11 @@ function press(name, down) {
   if (down === held.has(name)) return;
   if (down) held.add(name); else held.delete(name);
   document.querySelectorAll(`[data-btn="${name}"]`).forEach(b => b.classList.toggle('pressed', down));
-  worker.postMessage({ type: 'button', pin: PINS[name], down });
+  if (name === 'home') worker.postMessage({ type: 'home', down });
+  else worker.postMessage({ type: 'button', pin: PINS[name], down });
 }
+
+const keyName = (key) => (board === X4PRO ? PRO_KEYS : KEYS)[key];
 
 for (const b of document.querySelectorAll('[data-btn]')) {
   const name = b.dataset.btn;
@@ -445,16 +513,55 @@ for (const b of document.querySelectorAll('[data-btn]')) {
 
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
-  const name = KEYS[e.key];
+  const name = keyName(e.key);
   if (!name) return;
   e.preventDefault();
   if (!e.repeat) press(name, true);
 });
 window.addEventListener('keyup', (e) => {
-  const name = KEYS[e.key];
+  const name = keyName(e.key);
   if (name) press(name, false);
 });
 window.addEventListener('blur', () => { for (const n of [...held]) press(n, false); });
+
+// ---- touchscreen (X4 Pro) -------------------------------------------------------
+
+// A pointer position on the canvas as panel pixels (800x480 landscape); the
+// portrait view is the panel turned a quarter clockwise (see draw()).
+function panelPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  const cx = Math.floor((e.clientX - r.left) / r.width * canvas.width);
+  const cy = Math.floor((e.clientY - r.top) / r.height * canvas.height);
+  const clamp = (v, n) => Math.max(0, Math.min(n - 1, v));
+  if (landscape) return [clamp(cx, 800), clamp(cy, 480)];
+  return [clamp(cy, 800), clamp(479 - cx, 480)];
+}
+
+let touching = null;  // pointerId of the finger on the screen
+let lastTouch = null;
+function touch(e, down, move = false) {
+  const [x, y] = down ? panelPoint(e) : lastTouch;
+  if (move && lastTouch && x === lastTouch[0] && y === lastTouch[1]) return;
+  lastTouch = [x, y];
+  worker.postMessage({ type: 'touch', x, y, down, move });
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (!loaded || board !== X4PRO || touching !== null || e.button > 0) return;
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  touching = e.pointerId;
+  touch(e, true);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId === touching) touch(e, true, true);
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(ev, (e) => {
+    if (e.pointerId !== touching) return;
+    touching = null;
+    touch(e, false);
+  });
+}
 
 // ---- controls ----------------------------------------------------------------
 
@@ -465,6 +572,25 @@ $('pause').onclick = () => {
   worker.postMessage({ type: 'pause', value: paused });
 };
 $('speed').onchange = (e) => worker.postMessage({ type: 'speed', value: +e.target.value });
+// Changing the Device never runs the loaded firmware as the other model: if a
+// firmware for another device is running, the chosen device's build of it (or
+// of CrossPoint, when that firmware has none) is loaded instead.
+let modelBefore = $('model').value;
+$('model').onchange = async () => {
+  const choice = modelChoice();
+  fillReleases();
+  showBoard();
+  if (!loaded || choice === 'auto' || choice === board) { modelBefore = $('model').value; return; }
+  const fam = (id) => id.replace(/-x4pro$/, '');
+  const same = firmwares.find(f => fam(f.id) === fam(running) && fwBoard(f) === choice);
+  const next = same ? same.id : (choice === X4PRO ? 'crosspoint-x4pro' : 'crosspoint');
+  log(`[emulator] switching to the ${BOARD_NAMES[choice]}: loading ${firmwareById(next) ? firmwareById(next).name : next}'s ${BOARD_NAMES[choice]} build\n`);
+  if (await loadRelease(next)) { modelBefore = $('model').value; return; }
+  // no build for that device here: stay on the running one
+  $('model').value = modelBefore;
+  fillReleases();
+  showBoard();
+};
 $('landscape').onchange = (e) => {
   landscape = e.target.checked;
   $('device').classList.toggle('landscape', landscape);

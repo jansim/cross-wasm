@@ -1,3 +1,4 @@
+pub mod board;
 pub mod bus;
 pub mod cpu;
 pub mod disasm;
@@ -11,5 +12,6 @@ pub mod periph;
 pub mod pie;
 pub mod sdmmc;
 pub mod sha;
+pub mod touch;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;

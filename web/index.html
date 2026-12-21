@@ -9,7 +9,7 @@
 <body>
 <header>
   <h1>cross-wasm</h1>
-  <span class="sub">Xteink X4 Classic (ESP32-S3) emulator for CrossPoint firmware</span>
+  <span class="sub">Xteink X4 Classic and X4 Pro (ESP32-S3) emulator for CrossPoint firmware</span>
 </header>
 
 <main>
@@ -43,15 +43,18 @@
           </div>
         </div>
       </div>
-      <div class="front">
+      <div class="front classic-only">
         <button class="btn" data-btn="back" title="Back (Esc)">Back</button>
         <button class="btn" data-btn="confirm" title="Confirm (Enter)">OK</button>
         <button class="btn" data-btn="left" title="Left (←)">◀</button>
         <button class="btn" data-btn="right" title="Right (→)">▶</button>
       </div>
+      <div class="front pro-only">
+        <button class="btn home" data-btn="home" title="Home key (H, Esc)">Home</button>
+      </div>
     </div>
     <div class="controls">
-      <a class="button" id="latest" href="?firmware=latest" title="Download and boot the latest release of CrossPoint (or of the fork that is running)">Latest release</a>
+      <a class="button" id="latest" href="?firmware=latest" title="Download and boot the latest release of CrossPoint (or of the fork that is running), built for the selected device">Latest release</a>
       <button id="reset" disabled>Restart</button>
       <button id="pause" disabled>Pause</button>
       <label>Speed
@@ -60,6 +63,13 @@
           <option value="2">2×</option>
           <option value="4">4×</option>
           <option value="0">max</option>
+        </select>
+      </label>
+      <label title="Auto: the device the firmware is built for">Device
+        <select id="model">
+          <option value="auto" selected>Auto</option>
+          <option value="0">X4 Classic</option>
+          <option value="1">X4 Pro (touch)</option>
         </select>
       </label>
       <label><input type="checkbox" id="landscape"> Landscape</label>
@@ -84,11 +94,17 @@
     </div>
     <div class="panel keys">
       <h2>Keys</h2>
-      <table>
+      <table class="classic-only">
         <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Up / Down (side buttons)</td></tr>
         <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Left / Right</td></tr>
         <tr><td><kbd>Enter</kbd></td><td>Confirm</td></tr>
         <tr><td><kbd>Esc</kbd> <kbd>Backspace</kbd></td><td>Back</td></tr>
+        <tr><td><kbd>P</kbd></td><td>Power (hold to sleep, press to wake)</td></tr>
+      </table>
+      <table class="pro-only">
+        <tr><td>Click, drag</td><td>Touch the screen</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>Page keys (side buttons)</td></tr>
+        <tr><td><kbd>H</kbd> <kbd>Esc</kbd> <kbd>Backspace</kbd></td><td>Home key (below the screen)</td></tr>
         <tr><td><kbd>P</kbd></td><td>Power (hold to sleep, press to wake)</td></tr>
       </table>
     </div>
