@@ -135,6 +135,7 @@ worker.onmessage = (e) => {
       toast(`Firmware loaded as ${board === X4PRO ? 'X4 Pro' : 'X4 Classic'}, booting…`);
       break;
     case 'frame': lastFrame = m; draw(); break;
+    case 'setup': $('setup-note').hidden = !m.pending; break;
     case 'console': log(m.text); break;
     case 'error': toast(m.text, true); log('[emulator] ' + m.text + '\n'); break;
     case 'stats':
@@ -595,6 +596,7 @@ for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 // ---- controls ----------------------------------------------------------------
 
 $('reset').onclick = () => worker.postMessage({ type: 'reset' });
+$('skip-setup').onclick = () => worker.postMessage({ type: 'skipsetup' });
 $('pause').onclick = () => {
   paused = !paused;
   $('pause').textContent = paused ? 'Resume' : 'Pause';

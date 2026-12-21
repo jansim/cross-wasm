@@ -526,9 +526,29 @@ pub fn read(sys: &mut Sys, core: usize, a: u32) -> u32 {
             0x850 => (p.get(a) & !0x1ff) | (1 << 8) | 104,
             _ => p.get(a),
         },
+        // Radio PHY block: its calibration loop waits for bit 16 here.
+        0x6000_6000 => match off {
+            0x174 => p.get(a) | (1 << 16),
+            _ => p.get(a),
+        },
+        // Wi-Fi MAC: its start-up waits for bit 0 here.
+        0x6003_3000 => match off {
+            0xD14 => p.get(a) | 1,
+            _ => p.get(a),
+        },
+        // Radio power/clock block: the Wi-Fi driver waits for state 2 here.
+        0x6003_A000 => match off {
+            0x4C => 2,
+            _ => p.get(a),
+        },
         // I2C analog master (regi2c): pretend calibration done
         0x6000_E000 => match off {
             0x40 => p.get(a) | (1 << 24), // ANA_CONF0: BBPLL_CAL_DONE
+            // The radio PHY's calibration waits for bit 24 here.
+            0x4C => p.get(a) | (1 << 24),
+            // The radio PHY's peak detectors (ROM rom_pkdet_vol_start) wait for
+            // their three done flags here.
+            0x50 => p.get(a) | (7 << 24),
             _ => p.get(a),
         },
         // I2C0

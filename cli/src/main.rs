@@ -53,6 +53,8 @@ fn main() {
     let mut sample = 0f64;
     let mut out_pgm = String::new();
     let mut out_ram = String::new();
+    let mut out_flash = String::new();
+    let mut skip_setup = false;
     let mut trace_unknown = false;
     let mut itrace = 0u64;
     let mut ctrace: Option<(usize, u64, u64)> = None;
@@ -71,6 +73,8 @@ fn main() {
             "--secs" => { secs = args[i + 1].parse().unwrap(); i += 1; }
             "--sample" => { sample = args[i + 1].parse().unwrap(); i += 1; }
             "--pgm" => { out_pgm = args[i + 1].clone(); i += 1; }
+            "--skip-setup" => skip_setup = true,
+            "--flash-out" => { out_flash = args[i + 1].clone(); i += 1; }
             "--ram" => { out_ram = args[i + 1].clone(); i += 1; }
             "--unknown" => trace_unknown = true,
             "--panel-rev" => { panel_rev = Some(u8::from_str_radix(args[i + 1].trim_start_matches("0x"), 16).unwrap()); i += 1; }
@@ -145,6 +149,7 @@ fn main() {
     m.load_firmware(&fw_bytes).unwrap();
     m.sd_format(2048);
     for (h, c) in &sd_files { m.sd_write_file(c, &std::fs::read(h).unwrap()).unwrap(); }
+    if skip_setup && !m.skip_setup() { eprintln!("--skip-setup: no NVS partition with room"); }
     m.boot().unwrap();
     for _ in 0..itrace {
         let c = &mut m.cpus[0];
@@ -189,7 +194,7 @@ fn main() {
                     let c = &m.cpus[ci];
                     let n = syms.name(c.pc);
                     let f = n.split('+').next().unwrap_or("").to_string();
-                    if all { let insn = { use xtemu::cpu::Bus; m.sys.fetch(ci, c.pc) }; println!("{:08x} {:<12} {:<36} a2={:08x} a3={:08x} a4={:08x} a5={:08x} a8={:08x} a9={:08x} a10={:08x}", c.pc, xtemu::disasm::mnemonic(insn), n, c.a(2), c.a(3), c.a(4), c.a(5), c.a(8), c.a(9), c.a(10)); }
+                    if all { let insn = { use xtemu::cpu::Bus; m.sys.fetch(ci, c.pc) }; println!("{:08x} {:06x} {:<12} {:<36} a2={:08x} a3={:08x} a4={:08x} a5={:08x} a8={:08x} a9={:08x} a10={:08x} a11={:08x} a12={:08x} a15={:08x}", c.pc, insn & 0xffffff, xtemu::disasm::mnemonic(insn), n, c.a(2), c.a(3), c.a(4), c.a(5), c.a(8), c.a(9), c.a(10), c.a(11), c.a(12), c.a(15)); }
                     if f != last { println!("{} {:08x} {} ps={:05x} a2={:08x} a3={:08x}", m.sys.p.cycles + k % 400, c.pc, n, c.sr[230], c.a(2), c.a(3)); last = f; }
                 }
                 let c = &mut m.cpus[ci];
@@ -241,6 +246,9 @@ fn main() {
         let mut data = format!("P5\n{} {}\n255\n", w, h).into_bytes();
         data.extend_from_slice(&px);
         std::fs::write(&out_ram, data).unwrap();
+    }
+    if !out_flash.is_empty() {
+        std::fs::write(&out_flash, &m.sys.flash).unwrap();
     }
     if !out_pgm.is_empty() {
         let mut f = std::fs::File::create(&out_pgm).unwrap();

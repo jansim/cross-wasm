@@ -127,6 +127,15 @@ body.pro .classic-only, body:not(.pro) .pro-only { display: none; }
 body.pro #screen { cursor: pointer; touch-action: none; }
 
 .device-bar { display: flex; gap: 10px; align-items: center; }
+.setup-note {
+  display: flex; gap: 12px; align-items: center;
+  max-width: 540px; padding: 8px 12px;
+  background: #fff8e1; border: 1px solid #e6cf8a; border-radius: 8px;
+  font-size: 13px;
+}
+.setup-note[hidden] { display: none; }
+.setup-note p { margin: 0; }
+.setup-note button { flex: none; }
 .device-bar select { font-weight: 600; }
 .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-height: 18px; }

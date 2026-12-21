@@ -142,8 +142,15 @@ async function load(fw, board) {
   statT = lastTick; statInsns = x.xt_insns(); statEmu = x.xt_time();
   const b = x.xt_board();
   postMessage({ type: 'loaded', board: b, auto: board === 'auto' });
+  sendSetup();
   postMessage({ type: 'console', text: `[emulator] device: ${BOARDS[b]}${board === 'auto' ? ' (from the firmware)' : ''}\n` });
   sendFiles();
+}
+
+// Whether the stock Xteink firmware's first-run setup is still to be done:
+// the page then offers to skip it.
+function sendSetup() {
+  postMessage({ type: 'setup', pending: !!x.xt_setup_pending() });
 }
 
 function sendFrame() {
@@ -265,6 +272,16 @@ onmessage = (e) => {
     case 'touch':
       // panel pixels; moves need no gap, presses and lifts do
       if (loaded) queue(() => x.xt_touch(m.x, m.y, m.down ? 1 : 0), m.move ? 0 : MIN_GAP);
+      break;
+    case 'skipsetup':
+      if (!loaded) break;
+      if (x.xt_skip_setup() !== 0) {
+        postMessage({ type: 'error', text: 'Could not skip the setup: no room in the firmware\'s settings (NVS).' });
+        break;
+      }
+      restart();
+      postMessage({ type: 'console', text: '[emulator] marked the first-run setup as done and restarted\n' });
+      sendSetup();
       break;
     case 'reset':
       if (loaded) restart();

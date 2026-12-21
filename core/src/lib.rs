@@ -8,6 +8,7 @@ pub mod flash;
 pub mod i2c;
 pub mod loader;
 pub mod machine;
+pub mod nvs;
 pub mod periph;
 pub mod pie;
 pub mod sdmmc;

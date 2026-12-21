@@ -22,6 +22,11 @@
         </select>
       </label>
     </div>
+    <div class="setup-note" id="setup-note" role="status" hidden>
+      <p>The stock firmware's first-run setup (factory menu, language, Bluetooth pairing) ends on a
+        QR code that never finishes here: the emulator has no Bluetooth radio.</p>
+      <button class="button primary" id="skip-setup" title="Mark the setup as done in the firmware's settings and restart, in English unless you picked a language">Skip setup</button>
+    </div>
     <div class="device" id="device">
       <button class="btn side power" data-btn="power" title="Power (P)">⏻</button>
       <button class="btn side up" data-btn="up" title="Up / previous page (↑)">▲</button>
