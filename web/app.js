@@ -247,9 +247,8 @@ $('pick-img').onchange = async (e) => {
 // ---- CrossPoint releases -----------------------------------------------------
 
 // Releases attach one app image per device; the X4 Classic build is
-// crosspoint-<version>-x4c.bin. The GitHub API answers cross-origin requests,
-// but release downloads may not, so the Pages deployment mirrors the latest
-// build under firmware/ (see .github/workflows/pages.yml) as a fallback.
+// crosspoint-<version>-x4c.bin. It is looked up with the GitHub API and
+// downloaded through the API's asset endpoint.
 const REPO = 'crosspoint-reader/crosspoint-reader';
 const ASSET = /^crosspoint-.*-x4c\.bin$/;
 let fetching = false;
@@ -276,12 +275,6 @@ async function githubRelease(tag) {
   return { tag: rel.tag_name, name: asset.name, url: asset.url };
 }
 
-// The copy of the latest release deployed with this page: {tag, name, file}.
-async function mirroredRelease() {
-  const m = await getJson('firmware/latest.json');
-  return { tag: m.tag, name: m.name, file: 'firmware/' + m.name };
-}
-
 async function loadRelease(tag = 'latest') {
   if (fetching) return;
   fetching = true;
@@ -291,32 +284,9 @@ async function loadRelease(tag = 'latest') {
   toast(`Looking up ${label}…`);
   try {
     if (!ready) await new Promise(res => { readyWaiters.push(res); });
-    const [mirror, gh] = await Promise.allSettled([
-      tag === 'latest' ? mirroredRelease() : Promise.reject(new Error('not mirrored')),
-      githubRelease(tag),
-    ]);
-    const m = mirror.status === 'fulfilled' ? mirror.value : null;
-    const g = gh.status === 'fulfilled' ? gh.value : null;
-    let data = null, got = null, problem = null;
-    if (g && !(m && m.tag === g.tag)) {
-      // Newer than the mirror (or no mirror): download from GitHub directly.
-      toast(`Downloading ${g.name}…`);
-      try {
-        data = await getBin(g.url, { Accept: 'application/octet-stream' });
-        got = g;
-      } catch (err) {
-        problem = `could not download ${g.name} from GitHub (${err.message})`;
-      }
-    }
-    if (!data && m) {
-      toast(`Downloading ${m.name}…`);
-      data = await getBin(m.file);
-      got = m;
-    }
-    if (!data) {
-      throw new Error(problem || (gh.reason && gh.reason.message) || 'no release found');
-    }
-    if (problem) log(`[emulator] ${problem}; using the mirrored ${got.tag} instead\n`);
+    const got = await githubRelease(tag);
+    toast(`Downloading ${got.name}…`);
+    const data = await getBin(got.url, { Accept: 'application/octet-stream' });
     log(`[emulator] loading ${got.name} (CrossPoint ${got.tag}, ${fmtSize(data.byteLength)})\n`);
     $('latest-info').textContent = `CrossPoint ${got.tag}`;
     worker.postMessage({ type: 'load', data }, [data]);
