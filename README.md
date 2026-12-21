@@ -26,9 +26,17 @@ checked in, so you can also serve `web/` without building anything.
   newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases).
   Links work too: `?firmware=latest` boots the latest release when the page opens. Browsers
   can't download release files from GitHub (they are served without CORS headers), so the page
-  loads the copy the Pages deployment keeps in `firmware/` (updated on each deploy); `?firmware=<tag>`
-  works only for that tag. Served locally, `web/firmware/` is empty unless you fill it the way
-  the workflow does; drop the `-x4c.bin` from the releases page instead.
+  loads the copy the Pages deployment keeps in `firmware/<id>/` (updated on each deploy); `?firmware=<tag>`
+  works only for that tag. Served locally, `web/firmware/` is empty unless you fill it with
+  `tools/mirror-firmware.sh` the way the workflow does; drop the `-x4c.bin` from the releases page instead.
+* **Forks:** the same dropdown loads the latest release of CrossPoint forks:
+  [CrossInk](https://github.com/uxjulia/CrossInk) (its `firmware-x4-classic-v<version>.bin`) and
+  [CrossPlay](https://github.com/ma-r-s/crossplay). CrossPlay publishes no X4 Classic build, so this
+  is its X4 Pro build (`crossplay-<tag>-x4pro-full.bin`), which expects a touchscreen and frontlight
+  the emulator doesn't have. Links: `?firmware=crossink`, `?firmware=crossplay`, or
+  `?firmware=crossink:<tag>` (again only the latest tag). **Latest release** under the device reloads
+  the latest release of whichever of these is running. To add a fork, add it to `web/firmwares.json`
+  (id, name, repository and a regex for its release file).
 * **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
   full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
 * **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
@@ -37,7 +45,9 @@ checked in, so you can also serve `web/` without building anything.
   Xteink's API; picking one turns **Load** into **Download**, since Xteink's CDN doesn't allow
   other sites to fetch the file. Drop it in afterwards. It powers on only when Power is held for about 2 s, so after loading it,
   hold P. On a fresh card it opens a factory menu over the language screen; Back closes it.
-* **SD card:** a blank 2 GB FAT32 card is inserted at boot. Drop EPUBs or other files to copy
+* **SD card:** a 2 GB FAT32 card is inserted at boot, with Shakespeare's *Romeo and Juliet*
+  ([Standard Ebooks](https://standardebooks.org/ebooks/william-shakespeare/romeo-and-juliet), public
+  domain) in `/Books/`. The files are listed in `web/sd/index.json`; **Blank card** gives an empty one. Drop EPUBs or other files to copy
   them to the card root, or drop folders (or use **Add folder**) to copy them with their
   structure. The device then restarts, as if the card had been swapped, because
   the firmware caches the mounted card's FAT. Drop a `.img` to insert a whole card image.
@@ -61,9 +71,9 @@ are still written to `<plugin>/events.jsonl`, which you can download from the fi
 ### GitHub Pages
 
 `.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
-to `main` (or a manual run). Each deploy puts the latest CrossPoint release's X4 Classic build in
-`web/firmware/`; the file is kept in the Actions cache by release tag, so it is only downloaded
-again when a new release is out. A new release reaches the page with the next deploy.
+to `main` (or a manual run). Each deploy puts the latest release build of CrossPoint and of each fork
+in `web/firmwares.json` in `web/firmware/<id>/` (`tools/mirror-firmware.sh`); the files are kept in
+the Actions cache by release tag, so a build is only downloaded again when a new release is out. A new release reaches the page with the next deploy.
 Set the repository's Pages source to "GitHub Actions" once
 (Settings → Pages → Build and deployment).
 

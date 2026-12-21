@@ -1,0 +1,6 @@
+{
+  "comment": "Files put on the SD card that is inserted when the page opens (paths on the card, relative to web/sd/). Romeo and Juliet is the Standard Ebooks edition (public domain, CC0).",
+  "files": [
+    "Books/william-shakespeare_romeo-and-juliet.epub"
+  ]
+}

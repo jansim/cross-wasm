@@ -240,12 +240,19 @@ window.addEventListener('drop', (e) => {
 const OFFICIAL_API = 'https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/history?model_code=ESP32S3_X4_CLA&lang=en&limit=50';
 const OFFICIAL_PAGE = 'https://eu.xteink.com/pages/firmware';
 
+// Values of the CrossPoint and fork entries are their ids in firmwares.json;
+// official Xteink entries are download URLs.
+const isRelease = (v) => !/^https?:/.test(v);
+
 function updateFwChoice() {
   const v = $('fw-choice').value, btn = $('latest-hint');
-  const official = v !== 'crosspoint';
+  const official = !isRelease(v);
   btn.textContent = official ? 'Download' : 'Load';
-  btn.href = official ? v : '?firmware=latest';
+  btn.href = official ? v : releaseHref(v);
   $('fw-note').hidden = !official;
+  const fw = !official && firmwares.find(f => f.id === v);
+  $('fork-note').hidden = !(fw && fw.note);
+  $('fork-note').textContent = (fw && fw.note) || '';
   if (official && v === OFFICIAL_PAGE) btn.target = '_blank'; else btn.removeAttribute('target');
 }
 $('fw-choice').onchange = updateFwChoice;
@@ -288,16 +295,21 @@ $('pick-img').onchange = async (e) => {
   worker.postMessage({ type: 'sdimage', data }, [data]);
 };
 
-// ---- CrossPoint releases -----------------------------------------------------
+// ---- CrossPoint and fork releases -------------------------------------------
 
-// Releases attach one app image per device; the X4 Classic build is
+// Releases attach one app image per device; CrossPoint's X4 Classic build is
 // crosspoint-<version>-x4c.bin. A page can't download it from GitHub: the
 // release files (and the API's asset endpoint, which redirects to them) are
 // served from release-assets.githubusercontent.com without CORS headers, so
 // the browser blocks the response. The Pages deployment therefore keeps a
-// copy of the latest release's build under firmware/, updated on each
-// deploy (see .github/workflows/pages.yml).
-const REPO = 'crosspoint-reader/crosspoint-reader';
+// copy of the latest release of CrossPoint and of each fork in firmwares.json
+// under firmware/<id>/, updated on each deploy (see .github/workflows/pages.yml
+// and tools/mirror-firmware.sh).
+const DEFAULT_FIRMWARES = [
+  { id: 'crosspoint', name: 'CrossPoint', repo: 'crosspoint-reader/crosspoint-reader' },
+];
+let firmwares = DEFAULT_FIRMWARES;
+let running = 'crosspoint';   // the firmware family the Latest release button loads
 let fetching = false;
 const readyWaiters = [];  // resolved when the worker is ready
 
@@ -313,38 +325,71 @@ async function getBin(url) {
   return r.arrayBuffer();
 }
 
-// The copy of the latest release deployed with this page: {tag, name, file}.
-async function mirroredRelease() {
+const firmwareById = (id) => firmwares.find(f => f.id === id);
+
+// ?firmware= value that loads a firmware's latest release
+const releaseHref = (id) => '?firmware=' + (id === 'crosspoint' ? 'latest' : id);
+
+// Fill the "Latest release" group of the picker from firmwares.json.
+const firmwaresLoaded = (async () => {
+  try {
+    const j = await getJson('firmwares.json');
+    if (Array.isArray(j.firmwares) && j.firmwares.length) firmwares = j.firmwares;
+  } catch { /* keep CrossPoint only */ }
+  const group = $('fw-releases'), sel = $('fw-choice').value;
+  group.innerHTML = '';
+  for (const f of firmwares) {
+    const o = document.createElement('option');
+    o.value = f.id;
+    o.textContent = `${f.name} · latest release` + (f.board ? ` (${f.board} build)` : '');
+    group.append(o);
+  }
+  $('fw-choice').value = isRelease(sel) && firmwareById(sel) ? sel : firmwares[0].id;
+  updateFwChoice();
+})();
+
+// The copy of a firmware's latest release deployed with this page: {tag, name, file}.
+async function mirroredRelease(fw) {
+  const dir = `firmware/${fw.id}/`;
   let m;
-  try { m = await getJson('firmware/latest.json'); }
-  catch { throw new Error('this deployment has no copy of the latest release'); }
-  return { tag: m.tag, name: m.name, file: 'firmware/' + m.name };
+  try { m = await getJson(dir + 'latest.json'); }
+  catch { throw new Error(`this deployment has no copy of the latest ${fw.name} release`); }
+  return { tag: m.tag, name: m.name, file: dir + m.name };
 }
 
 const sameTag = (a, b) => a.replace(/^v/i, '') === b.replace(/^v/i, '');
 
-async function loadRelease(tag = 'latest') {
+// Load the latest release of firmware `id` (from firmwares.json); with a tag,
+// only if that is the latest one (the deployment keeps no other).
+async function loadRelease(id = 'crosspoint', tag = 'latest') {
   if (fetching) return;
   fetching = true;
   const btns = [$('latest'), $('latest-hint')];
   btns.forEach(b => b.classList.add('busy'));
-  const label = tag === 'latest' ? 'the latest CrossPoint release' : `CrossPoint ${tag}`;
+  await firmwaresLoaded;
+  const fw = firmwareById(id) || { id, name: id, repo: '' };
+  const label = tag === 'latest' ? `the latest ${fw.name} release` : `${fw.name} ${tag}`;
   toast(`Looking up ${label}…`);
   try {
+    if (!firmwareById(id)) throw new Error(`unknown firmware "${id}" (known: ${firmwares.map(f => f.id).join(', ')})`);
     if (!ready) await new Promise(res => { readyWaiters.push(res); });
-    const got = await mirroredRelease();
+    const got = await mirroredRelease(fw);
     if (tag !== 'latest' && !sameTag(tag, got.tag)) {
       throw new Error(`only the latest release (${got.tag}) can be loaded from here`);
     }
     toast(`Downloading ${got.name}…`);
     const data = await getBin(got.file);
-    log(`[emulator] loading ${got.name} (CrossPoint ${got.tag}, ${fmtSize(data.byteLength)})\n`);
-    $('latest-info').textContent = `CrossPoint ${got.tag}`;
+    log(`[emulator] loading ${got.name} (${fw.name} ${got.tag}, ${fmtSize(data.byteLength)})\n`);
+    if (fw.note) log(`[emulator] note: ${fw.note}\n`);
+    $('latest-info').textContent = `${fw.name} ${got.tag}`;
+    running = fw.id;
+    $('latest').href = releaseHref(fw.id);
+    $('latest').title = `Download and boot the latest ${fw.name} release`;
     worker.postMessage({ type: 'load', data }, [data]);
   } catch (err) {
     toast(`Could not load ${label}: ${err.message}`, true);
     log(`[emulator] could not load ${label}: ${err.message}\n` +
-      `[emulator] download it from https://github.com/${REPO}/releases and drop the -x4c.bin here\n`);
+      (fw.repo ? `[emulator] download it from https://github.com/${fw.repo}/releases and drop the .bin here\n` : ''));
   } finally {
     fetching = false;
     btns.forEach(b => b.classList.remove('busy'));
@@ -353,21 +398,37 @@ async function loadRelease(tag = 'latest') {
 
 for (const id of ['latest', 'latest-hint']) {
   $(id).onclick = (e) => {
+    const choice = $('fw-choice').value;
     // an official Xteink version selected: let the link download it
-    if (id === 'latest-hint' && $('fw-choice').value !== 'crosspoint') return;
+    if (id === 'latest-hint' && !isRelease(choice)) return;
     e.preventDefault();
-    // Keep the address shareable: ?firmware=latest boots the latest release.
+    const want = id === 'latest-hint' ? choice : running;
+    // Keep the address shareable: ?firmware=latest boots the latest CrossPoint
+    // release, ?firmware=<id> the latest release of a fork.
     const u = new URL(location.href);
-    u.searchParams.set('firmware', 'latest');
+    u.searchParams.set('firmware', want === 'crosspoint' ? 'latest' : want);
     history.replaceState(null, '', u);
-    loadRelease('latest');
+    loadRelease(want);
   };
 }
 
-// ?firmware=latest or ?firmware=<tag> (e.g. v2.1.0) loads a release on open.
+// ?firmware= loads a release on open: latest (CrossPoint), <tag> (a CrossPoint
+// tag, e.g. v2.1.0), <id> (a fork's latest release, e.g. crossink) or <id>:<tag>.
 {
   const want = new URLSearchParams(location.search).get('firmware');
-  if (want) loadRelease(want);
+  if (want) {
+    (async () => {
+      await firmwaresLoaded;
+      const [head, tag] = want.split(':');
+      if (head === 'latest') loadRelease('crosspoint');
+      else if (firmwareById(head.toLowerCase())) {
+        const id = head.toLowerCase();
+        $('fw-choice').value = id;
+        updateFwChoice();
+        loadRelease(id, tag || 'latest');
+      } else loadRelease('crosspoint', want);
+    })();
+  }
 }
 
 // ---- buttons -----------------------------------------------------------------
