@@ -25,6 +25,9 @@
             <p class="big">Drop a firmware <code>.bin</code> here</p>
             <p>An app image (<code>firmware.bin</code>) or a full 16&nbsp;MB flash dump.</p>
             <p><label class="link">or choose a file<input type="file" id="pick-fw" accept=".bin" hidden></label></p>
+            <p class="or">or</p>
+            <p><a class="button primary" id="latest-hint" href="?firmware=latest">Load the latest CrossPoint release</a></p>
+            <p class="small" id="latest-info"></p>
           </div>
         </div>
       </div>
@@ -36,6 +39,7 @@
       </div>
     </div>
     <div class="controls">
+      <a class="button" id="latest" href="?firmware=latest" title="Download and boot the latest CrossPoint release (X4 Classic build)">Latest release</a>
       <button id="reset" disabled>Restart</button>
       <button id="pause" disabled>Pause</button>
       <label>Speed
