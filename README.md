@@ -21,17 +21,17 @@ python3 -m http.server -d web 8000  # any static file server works
 Open <http://localhost:8000> and drop a firmware onto the page. A prebuilt `web/xtemu.wasm` is
 checked in, so you can also serve `web/` without building anything.
 
-* **Device:** chosen above the device: **X4 Pro** (the default) or **X4 Classic**. A device only
+* **Device:** chosen above the device: **X4 Classic** (the default) or **X4 Pro**. A device only
   runs firmware built for it: the firmware list shows only that device's builds, and a dropped
   image that names the other board (CrossPoint builds and stock Xteink images do) is refused; one
   that names neither runs as the chosen device. Changing it while a firmware runs loads the chosen
   device's build of that firmware (or of CrossPoint, if it has none), and stays on the running one
-  if that build isn't available. `?device=x4pro` / `?device=x4c` preselects it.
+  if that build isn't available. `?device=x4c` / `?device=x4pro` preselects it.
 * **Latest release:** on the start screen, **Load** with "CrossPoint · latest release" selected (the
   default) downloads and boots the newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases)
-  built for the chosen device (`crosspoint-<version>-x4pro.bin` or `-x4c.bin`).
-  Links work too: `?firmware=latest` boots it when the page opens, `?device=x4c&firmware=latest`
-  its X4 Classic build. Browsers
+  built for the chosen device (`crosspoint-<version>-x4c.bin` or `-x4pro.bin`).
+  Links work too: `?firmware=latest` boots it when the page opens, `?device=x4pro&firmware=latest`
+  its X4 Pro build. Browsers
   can't download release files from GitHub (they are served without CORS headers), so the page
   loads the copy the Pages deployment keeps in `firmware/<id>/` (updated on each deploy); `?firmware=<tag>`
   works only for that tag. Served locally, `web/firmware/` is empty unless you fill it with

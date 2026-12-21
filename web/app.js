@@ -36,7 +36,7 @@ let board = X4C;          // the device running (from the worker)
 
 // ---- device model ----------------------------------------------------------------
 
-// The device selector (X4 Pro by default). A device only runs firmware built
+// The device selector (X4 Classic by default). A device only runs firmware built
 // for it. ?device=x4c / x4pro preselects one.
 const deviceParam = (() => {
   const want = (new URLSearchParams(location.search).get('device') || '').toLowerCase();
@@ -365,7 +365,7 @@ const firmwareById = (id) => firmwares.find(f => f.id === id);
 let running = 'crosspoint';   // the firmware family last loaded from a release
 const releaseHref = (id) => {
   const f = firmwareById(id), fam = family(id);
-  return `?device=${f && fwBoard(f) === X4C ? 'x4c' : 'x4pro'}&firmware=${fam === 'crosspoint' ? 'latest' : fam}`;
+  return `?device=${f && fwBoard(f) === X4PRO ? 'x4pro' : 'x4c'}&firmware=${fam === 'crosspoint' ? 'latest' : fam}`;
 };
 
 // The device a release is built for: firmwares.json "board", X4 Classic when unset.
