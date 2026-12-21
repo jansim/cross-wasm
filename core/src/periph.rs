@@ -382,7 +382,7 @@ impl Periph {
         best
     }
 
-    fn note_unknown(&mut self, addr: u32, w: bool, v: u32) {
+    pub fn note_unknown(&mut self, addr: u32, w: bool, v: u32) {
         if self.log_unknown && self.unknown_reads.insert(addr | if w { 1 } else { 0 }) {
             self.trace.push(format!(
                 "mmio {} {:08x} {} (pc {:08x})",
@@ -502,6 +502,7 @@ pub fn read(sys: &mut Sys, core: usize, a: u32) -> u32 {
             let v = p.sd.read(off, p.cycles);
             v
         }
+        crate::sha::BASE => crate::sha::read(p, off),
         // RNG lives at 0x6003507C
         0x6003_5000 if off == 0x07C => p.rand(),
         // USB serial JTAG
@@ -751,8 +752,9 @@ pub fn write(sys: &mut Sys, core: usize, a: u32, v: u32) {
                 _ => p.set(a, v),
             }
         }
-        0x6002_4000 => crate::display::spi2_write(&mut sys.p, off, v),
+        0x6002_4000 => crate::display::spi2_write(sys, off, v),
         0x6002_8000 => crate::sdmmc::write(sys, off, v),
+        crate::sha::BASE => crate::sha::write(&mut sys.p, off, v),
         0x6003_8000 => {
             let p = &mut sys.p;
             match off {

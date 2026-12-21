@@ -44,9 +44,12 @@ fn main() {
     let mut secs = 5.0f64;
     let mut sample = 0f64;
     let mut out_pgm = String::new();
+    let mut out_ram = String::new();
     let mut trace_unknown = false;
     let mut itrace = 0u64;
     let mut ctrace: Option<(usize, u64, u64)> = None;
+    let mut watch: Option<(u32, u32)> = None;
+    let mut panel_rev: Option<u8> = None;
     let mut sd_files: Vec<(String, String)> = vec![];
     // button presses: (time in cycles, gpio, pressed)
     let mut events: Vec<(u64, u32, bool)> = vec![];
@@ -59,15 +62,25 @@ fn main() {
             "--secs" => { secs = args[i + 1].parse().unwrap(); i += 1; }
             "--sample" => { sample = args[i + 1].parse().unwrap(); i += 1; }
             "--pgm" => { out_pgm = args[i + 1].clone(); i += 1; }
+            "--ram" => { out_ram = args[i + 1].clone(); i += 1; }
             "--unknown" => trace_unknown = true,
+            "--panel-rev" => { panel_rev = Some(u8::from_str_radix(args[i + 1].trim_start_matches("0x"), 16).unwrap()); i += 1; }
+            "--watch" => {
+                // --watch lo:hi (hex): log 32-bit writes to [lo, hi)
+                let (lo, hi) = args[i + 1].split_once(':').unwrap();
+                watch = Some((u32::from_str_radix(lo, 16).unwrap(), u32::from_str_radix(hi, 16).unwrap()));
+                i += 1;
+            }
             "--press" => {
-                // --press 3.0:down[,4.5:confirm...]
+                // --press 3.0:down[,4.5:confirm,0:power:2.0...] (optional hold time in seconds)
                 for ev in args[i + 1].split(',') {
-                    let (t, b) = ev.split_once(':').unwrap();
+                    let mut parts = ev.split(':');
+                    let (t, b) = (parts.next().unwrap(), parts.next().unwrap());
+                    let hold = parts.next().map(|h| (h.parse::<f64>().unwrap() * 240e6) as u64).unwrap_or(24_000_000);
                     let pin = match b { "up" => 0, "down" => 7, "power" => 3, "left" => 5, "right" => 2, "confirm" | "ok" => 8, "back" => 9, x => x.parse().unwrap() };
                     let t = (t.parse::<f64>().unwrap() * 240e6) as u64;
                     events.push((t, pin, true));
-                    events.push((t + 24_000_000, pin, false));
+                    events.push((t + hold, pin, false));
                 }
                 i += 1;
             }
@@ -84,6 +97,10 @@ fn main() {
     syms.0.sort();
     let mut m = Machine::new(&std::fs::read(&rom).unwrap()).unwrap();
     m.sys.p.log_unknown = trace_unknown;
+    m.sys.watch = watch;
+    if let Some(r) = panel_rev {
+        m.sys.p.display.chip_rev = r;
+    }
     m.load_firmware(&std::fs::read(&fw).unwrap()).unwrap();
     m.sd_format(2048);
     for (h, c) in &sd_files { m.sd_write_file(c, &std::fs::read(h).unwrap()).unwrap(); }
@@ -173,6 +190,12 @@ fn main() {
         }
     }
     eprintln!("from_cpu: {:x} {:x} {:x} {:x}", m.sys.p.get(0x600C_0030), m.sys.p.get(0x600C_0034), m.sys.p.get(0x600C_0038), m.sys.p.get(0x600C_003C));
+    if !out_ram.is_empty() {
+        let (w, h, px) = m.sys.p.display.ram_image();
+        let mut data = format!("P5\n{} {}\n255\n", w, h).into_bytes();
+        data.extend_from_slice(&px);
+        std::fs::write(&out_ram, data).unwrap();
+    }
     if !out_pgm.is_empty() {
         let mut f = std::fs::File::create(&out_pgm).unwrap();
         write!(f, "P5\n800 480\n255\n").unwrap();

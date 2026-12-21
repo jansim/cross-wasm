@@ -1,6 +1,7 @@
 //! E-paper panel model: an UltraChip UC8279/UC8179-style controller on GP-SPI2,
 //! as wired on the Xteink X4C (CS=13, DC=14, RST=10, BUSY=18 active-high).
 
+use crate::bus::Sys;
 use crate::periph::{Periph, CPU_HZ};
 
 pub const W: usize = 800;
@@ -32,6 +33,10 @@ pub struct Panel {
     lut_loaded: bool,
     /// Waveform tables uploaded to registers 0x20..=0x24 (VCOM, WW, KW, WK, KK).
     luts: [Vec<u8>; 5],
+    /// Position within the reply to the current read command.
+    read_pos: usize,
+    /// Panel ID reported in byte 2 of VER (0x70).
+    pub chip_rev: u8,
 }
 
 /// Drive sequence of one waveform table: +1 per frame driven towards white,
@@ -99,6 +104,8 @@ impl Panel {
             cmd_count: 0,
             lut_loaded: false,
             luts: Default::default(),
+            read_pos: 0,
+            chip_rev: 0x41,
         }
     }
 
@@ -135,6 +142,19 @@ impl Panel {
         if changed & PIN_RST != 0 && levels & PIN_RST == 0 {
             self.reset();
         }
+    }
+
+    /// The whole "new" RAM plane as 8-bit gray (res_w x res_h), for debugging.
+    pub fn ram_image(&self) -> (usize, usize, Vec<u8>) {
+        let rb = self.row_bytes();
+        let mut out = vec![0u8; self.res_w * self.res_h];
+        for y in 0..self.res_h {
+            for x in 0..self.res_w {
+                let b = self.new.get(y * rb + x / 8).copied().unwrap_or(0xff);
+                out[y * self.res_w + x] = if (b >> (7 - x % 8)) & 1 == 1 { 255 } else { 0 };
+            }
+        }
+        (self.res_w, self.res_h, out)
     }
 
     fn row_bytes(&self) -> usize {
@@ -190,14 +210,24 @@ impl Panel {
             }
         }
         let (x0, x1, y0, y1) = if self.partial { self.win } else { (0, self.res_w - 1, 0, self.res_h - 1) };
+        // PSR scan directions. The glass is wired to the first H gates; UD=0 scans RAM
+        // rows from the far end, so those gates show the bottom H rows (CrossPoint, PSR
+        // 0x37), UD=1 shows the top H rows in reverse (stock firmware, PSR 0x1B).
+        // SHL=0 mirrors the source lines.
+        let ud = self.psr0 & 0x08 != 0;
+        let shl = self.psr0 & 0x04 != 0;
         for y in 0..H {
-            let ry = y + yoff;
+            let ry = if ud { H - 1 - y } else { y + yoff };
             if ry < y0 || ry > y1 || ry >= self.res_h {
                 continue;
             }
-            for x in x0.min(W - 1)..=x1.min(W - 1) {
-                let idx = ry * rb + x / 8;
-                let bit = 7 - (x % 8);
+            for x in 0..W {
+                let rx = if shl { x } else { self.res_w.saturating_sub(1 + x) };
+                if rx < x0 || rx > x1 {
+                    continue;
+                }
+                let idx = ry * rb + rx / 8;
+                let bit = 7 - (rx % 8);
                 let n = (self.new.get(idx).copied().unwrap_or(0xff) >> bit) & 1;
                 let v = if gray {
                     let o = (self.old.get(idx).copied().unwrap_or(0xff) >> bit) & 1;
@@ -232,6 +262,7 @@ impl Panel {
         }
         self.cmd = c;
         self.args.clear();
+        self.read_pos = 0;
         self.cmd_count += 1;
         match c {
             0x02 => self.set_busy(now, 20),          // POF
@@ -244,6 +275,23 @@ impl Panel {
             0x92 => self.partial = false,            // PTOUT
             0x20..=0x24 => self.lut_loaded = true,
             _ => {}
+        }
+    }
+
+    /// A byte clocked out of the controller (SPI read phase).
+    pub fn read_byte(&mut self, gpio: u64, now: u64) -> u8 {
+        if gpio & PIN_CS != 0 {
+            return 0xff;
+        }
+        let i = self.read_pos;
+        self.read_pos += 1;
+        match self.cmd {
+            // VER: reserved 0x00, then IDs; stock firmware picks its driver from byte 2
+            // (0x40 = UC8179, 0x41/0x42 = UC8279 on the X4C's BOE 4.28" glass)
+            0x70 => [0x00, 0x00, self.chip_rev].get(i).copied().unwrap_or(0),
+            // FLG: bit0 BUSY_N
+            0x71 => (!self.busy(now)) as u8,
+            _ => 0,
         }
     }
 
@@ -286,27 +334,128 @@ impl Panel {
     }
 }
 
-pub fn spi2_write(p: &mut Periph, off: u32, v: u32) {
-    const B: u32 = 0x6002_4000;
-    match off {
-        0x00 => {
-            if v & (1 << 24) != 0 {
-                // USR: transmit MS_DLEN+1 bits from W0..
-                let bits = (p.get(B + 0x1C) & 0x3ffff) + 1;
-                let n = ((bits + 7) / 8).min(64) as usize;
-                let gpio = p.gpio_in();
-                let now = p.cycles;
-                for i in 0..n {
-                    let b = (p.spi_w[2][i / 4] >> ((i % 4) * 8)) as u8;
-                    p.display.spi_byte(b, gpio, now);
-                }
-                // transfer done interrupt (TRANS_DONE bit 12)
-                let raw = p.get(B + 0x3C) | (1 << 12);
-                p.set(B + 0x3C, raw);
-                p.irq_dirty = true;
-            }
-            p.set(B, v & !((1 << 24) | (1 << 23)));
+const GDMA: u32 = 0x6003_F000;
+/// SPI2's peripheral number in GDMA_{IN,OUT}_PERI_SEL.
+const GDMA_PERI_SPI2: u32 = 0;
+
+/// The GDMA channel whose IN (`out == false`) or OUT side is attached to SPI2.
+fn gdma_spi2_channel(p: &Periph, out: bool) -> Option<u32> {
+    let (peri, link) = if out { (0xA8, 0x80) } else { (0x48, 0x20) };
+    (0..5).find(|n| {
+        let b = GDMA + n * 0xC0;
+        p.get(b + peri) & 0x3f == GDMA_PERI_SPI2 && p.get(b + link) & 0xfffff != 0
+    })
+}
+
+/// Walk a GDMA descriptor chain. The link registers hold the low 20 bits of the first
+/// descriptor's address, which lives in internal SRAM (0x3FCx_xxxx).
+fn gdma_chain(sys: &mut Sys, link: u32, mut f: impl FnMut(&mut Sys, u32, u32, u32) -> bool) {
+    let mut d = 0x3FC0_0000 | (link & 0xfffff);
+    for _ in 0..4096 {
+        let mut w = [0u8; 12];
+        sys.read_mem(d, &mut w);
+        let dw0 = u32::from_le_bytes(w[0..4].try_into().unwrap());
+        let buf = u32::from_le_bytes(w[4..8].try_into().unwrap());
+        let next = u32::from_le_bytes(w[8..12].try_into().unwrap());
+        if !f(sys, d, dw0, buf) || next == 0 || dw0 & (1 << 30) != 0 {
+            return;
         }
+        d = next;
+    }
+}
+
+/// Bytes an SPI2 transfer sends with DMA_CONF.dma_tx_ena: taken from the OUT descriptor chain.
+fn gdma_tx(sys: &mut Sys, n: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(n);
+    let Some(ch) = gdma_spi2_channel(&sys.p, true) else { return vec![0; n] };
+    let b = GDMA + ch * 0xC0;
+    let link = sys.p.get(b + 0x80);
+    gdma_chain(sys, link, |sys, _d, dw0, buf| {
+        let len = ((dw0 >> 12) & 0xfff) as usize;
+        for i in 0..len {
+            if out.len() >= n {
+                return false;
+            }
+            out.push(sys.dma_read(buf + i as u32));
+        }
+        out.len() < n
+    });
+    out.resize(n, 0);
+    // OUT_DONE | OUT_EOF | OUT_TOTAL_EOF
+    let raw = sys.p.get(b + 0x68) | 0b1011;
+    sys.p.set(b + 0x68, raw);
+    out
+}
+
+/// Store what an SPI2 transfer received (with DMA_CONF.dma_rx_ena) in the IN descriptor chain.
+fn gdma_rx(sys: &mut Sys, data: &[u8]) {
+    let Some(ch) = gdma_spi2_channel(&sys.p, false) else { return };
+    let b = GDMA + ch * 0xC0;
+    let link = sys.p.get(b + 0x20);
+    let mut pos = 0;
+    gdma_chain(sys, link, |sys, d, dw0, buf| {
+        let size = (dw0 & 0xfff) as usize;
+        let take = size.min(data.len() - pos);
+        sys.write_mem(buf, &data[pos..pos + take]);
+        pos += take;
+        let done = pos >= data.len();
+        // length, owner back to the CPU, SUC_EOF on the last one
+        let w = (dw0 & 0xfff) | ((take as u32) << 12) | if done { 1 << 30 } else { 0 };
+        sys.write_mem(d, &w.to_le_bytes());
+        !done
+    });
+    // IN_DONE | IN_SUC_EOF
+    let raw = sys.p.get(b + 0x08) | 0b11;
+    sys.p.set(b + 0x08, raw);
+}
+
+pub fn spi2_write(sys: &mut Sys, off: u32, v: u32) {
+    const B: u32 = 0x6002_4000;
+    if off == 0x00 && v & (1 << 24) != 0 {
+        // USR: transmit MS_DLEN+1 bits, from W0.. or from GDMA
+        let dma_conf = sys.p.get(B + 0x30);
+        let bits = (sys.p.get(B + 0x1C) & 0x3ffff) + 1;
+        let n = ((bits + 7) / 8) as usize;
+        let bytes: Vec<u8> = if dma_conf & (1 << 28) != 0 {
+            gdma_tx(sys, n)
+        } else {
+            (0..n.min(64)).map(|i| (sys.p.spi_w[2][i / 4] >> ((i % 4) * 8)) as u8).collect()
+        };
+        let user = sys.p.get(B + 0x10);
+        let p = &mut sys.p;
+        let gpio = p.gpio_in();
+        let now = p.cycles;
+        if std::env::var("XT_EPD").is_ok() {
+            eprintln!("[epd] t={} user={:08x} bits={} dma={:08x} dc={} tx={:02x?}", now, user, bits, dma_conf, (gpio & PIN_DC != 0) as u8, &bytes[..bytes.len().min(16)]);
+        }
+        // USR_MOSI (bit 27) sends, USR_MISO (bit 28) receives
+        if user & (1 << 27) != 0 || user & (1 << 28) == 0 {
+            for &b in &bytes {
+                p.display.spi_byte(b, gpio, now);
+            }
+        }
+        if user & (1 << 28) != 0 {
+            let rx: Vec<u8> = (0..n).map(|_| p.display.read_byte(gpio, now)).collect();
+            if dma_conf & (1 << 27) != 0 {
+                gdma_rx(sys, &rx);
+            } else {
+                for (i, b) in rx.iter().take(64).enumerate() {
+                    let w = &mut sys.p.spi_w[2][i / 4];
+                    *w = (*w & !(0xff << ((i % 4) * 8))) | ((*b as u32) << ((i % 4) * 8));
+                }
+            }
+        }
+        let p = &mut sys.p;
+        // transfer done interrupt (TRANS_DONE bit 12)
+        let raw = p.get(B + 0x3C) | (1 << 12);
+        p.set(B + 0x3C, raw);
+        p.irq_dirty = true;
+        p.set(B, v & !((1 << 24) | (1 << 23)));
+        return;
+    }
+    let p = &mut sys.p;
+    match off {
+        0x00 => p.set(B, v & !((1 << 24) | (1 << 23))),
         0x38 => {
             let raw = p.get(B + 0x3C) & !v;
             p.set(B + 0x3C, raw);

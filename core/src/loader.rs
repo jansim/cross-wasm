@@ -92,7 +92,8 @@ pub fn install(sys: &mut Sys, file: &[u8]) -> Result<(), String> {
     if let Some(h) = app_hdr {
         let chip = file[h + 12];
         if chip != 9 {
-            return Err(format!("image is for chip id {} — this emulator runs ESP32-S3 (Xteink X4C) firmware", chip));
+            let hint = if chip == 5 { " (an ESP32-C3 image, e.g. for the Xteink X4 or X3)" } else { "" };
+            return Err(format!("image is for chip id {}{} — this emulator runs ESP32-S3 (Xteink X4 Classic) firmware", chip, hint));
         }
     }
     match kind {

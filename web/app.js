@@ -232,6 +232,50 @@ window.addEventListener('drop', (e) => {
     handleFiles(e.dataTransfer.files);
   }
 });
+// ---- firmware picker (empty state) --------------------------------------------
+// CrossPoint's latest release is the default and loads in place (see loadRelease).
+// Xteink's public API lists the official X4 Classic full-flash packages and allows any
+// origin, but its CDN only allows xtcloud.xteink.com, so those are offered as downloads.
+
+const OFFICIAL_API = 'https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/history?model_code=ESP32S3_X4_CLA&lang=en&limit=50';
+const OFFICIAL_PAGE = 'https://eu.xteink.com/pages/firmware';
+
+function updateFwChoice() {
+  const v = $('fw-choice').value, btn = $('latest-hint');
+  const official = v !== 'crosspoint';
+  btn.textContent = official ? 'Download' : 'Load';
+  btn.href = official ? v : '?firmware=latest';
+  $('fw-note').hidden = !official;
+  if (official && v === OFFICIAL_PAGE) btn.target = '_blank'; else btn.removeAttribute('target');
+}
+$('fw-choice').onchange = updateFwChoice;
+
+async function loadOfficialVersions() {
+  const group = $('fw-official');
+  try {
+    const r = await fetch(OFFICIAL_API);
+    const j = await r.json();
+    const items = (j && j.success && j.data && j.data.items || []).filter((i) => i.download_url);
+    if (!items.length) throw new Error('no packages');
+    group.innerHTML = '';
+    for (const i of items) {
+      const o = document.createElement('option');
+      o.value = i.download_url;
+      const mb = i.file_size ? ` · ${(i.file_size / 1048576).toFixed(1)} MB` : '';
+      o.textContent = `Xteink ${i.version}${i.release_channel && i.release_channel !== 'public' ? ` (${i.release_channel})` : ''}${mb}`;
+      group.append(o);
+    }
+  } catch {
+    group.innerHTML = '';
+    const o = document.createElement('option');
+    o.value = OFFICIAL_PAGE;
+    o.textContent = 'Versions on xteink.com';
+    group.append(o);
+  }
+  updateFwChoice();
+}
+loadOfficialVersions();
+
 $('pick-fw').onchange = (e) => { handleFiles(e.target.files); e.target.value = ''; };
 $('pick-sd').onchange = (e) => { handleFiles(e.target.files, true); e.target.value = ''; };
 $('pick-dir').onchange = (e) => { handleFiles(e.target.files, true); e.target.value = ''; };
@@ -309,6 +353,8 @@ async function loadRelease(tag = 'latest') {
 
 for (const id of ['latest', 'latest-hint']) {
   $(id).onclick = (e) => {
+    // an official Xteink version selected: let the link download it
+    if (id === 'latest-hint' && $('fw-choice').value !== 'crosspoint') return;
     e.preventDefault();
     // Keep the address shareable: ?firmware=latest boots the latest release.
     const u = new URL(location.href);
