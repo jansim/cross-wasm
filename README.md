@@ -1,13 +1,13 @@
 # cross-wasm
 
 An in-browser emulator for the [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader)
-e-reader firmware on the **Xteink X4 Classic** (ESP32-S3, 16 MB flash, 8 MB octal PSRAM,
-800×480 UltraChip e-paper panel).
+e-reader firmware on the **Xteink X4 Classic** and **X4 Pro** (ESP32-S3, 16 MB flash, 8 MB
+octal PSRAM, 800×480 UltraChip e-paper panel; the X4 Pro adds a touchscreen).
 
 You drop a firmware `.bin` into a browser window and it boots unmodified, as it would on the
 device: ROM bootloader, 2nd-stage bootloader, ESP-IDF, FreeRTOS on both cores, then the
-CrossPoint app. You can add books to the emulated SD card and use the device's buttons from the
-keyboard.
+CrossPoint app. You can add books to the emulated SD card, use the device's buttons from the
+keyboard and, on the X4 Pro, tap and drag on the screen.
 
 ![Reading an EPUB in the emulator](docs/screenshot.png)
 
@@ -22,15 +22,25 @@ Open <http://localhost:8000> and drop a firmware onto the page. A prebuilt `web/
 checked in, so you can also serve `web/` without building anything.
 
 * **Latest release:** on the start screen, **Load** with "CrossPoint · latest release" selected (the
-  default), or **Latest release** under the device, to download and boot the X4 Classic build (`crosspoint-<version>-x4c.bin`) of the
-  newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases).
-  Links work too: `?firmware=latest` boots the latest release when the page opens. Browsers
+  default), or **Latest release** under the device, to download and boot the X4 Classic build
+  (`crosspoint-<version>-x4c.bin`), or the X4 Pro build (`-x4pro.bin`) when **Device** is set to
+  X4 Pro, of the newest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases).
+  Links work too: `?firmware=latest` boots the latest release when the page opens, and
+  `?device=x4pro&firmware=latest` its X4 Pro build. Browsers
   can't download release files from GitHub (they are served without CORS headers), so the page
   loads the copy the Pages deployment keeps in `firmware/` (updated on each deploy); `?firmware=<tag>`
   works only for that tag. Served locally, `web/firmware/` is empty unless you fill it the way
-  the workflow does; drop the `-x4c.bin` from the releases page instead.
-* **Firmware:** the app image `firmware.bin` from `pio run -e x4c` (in `.pio/build/x4c/`), or a
-  full 16 MB flash dump / `firmware.factory.bin`. Dropping a new firmware keeps the SD card.
+  the workflow does; drop the `-x4c.bin` or `-x4pro.bin` from the releases page instead.
+* **Firmware:** the app image `firmware.bin` from `pio run -e x4c` or `pio run -e x4pro` (in
+  `.pio/build/<env>/`), or a full 16 MB flash dump / `firmware.factory.bin`. Dropping a new
+  firmware keeps the SD card.
+* **Device:** with **Auto** (the default) the emulated device follows the firmware: CrossPoint
+  builds and stock Xteink images name their board, and anything else runs as an X4 Classic.
+  Pick X4 Classic or X4 Pro to override it; changing it restarts the loaded firmware as that
+  device.
+* **X4 Pro:** click or drag on the screen to touch it (single touch, a GT911 controller), and use
+  **Home** under the screen for the capacitive Home key. The two side keys are the page keys.
+  Only the CrossPoint X4 Pro build has been tried; stock Xteink X4 Pro firmware is untested.
 * **Stock Xteink firmware** also runs: use the X4 Classic "full package" `.bin` from
   [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
   X3 use an ESP32-C3). The start screen's firmware dropdown lists the current versions from
@@ -44,6 +54,7 @@ checked in, so you can also serve `web/` without building anything.
   Click a file in the list to download it, for example to inspect the firmware's cache files.
 * **Keys:** arrows = Left/Right and the Up/Down side buttons, Enter = Confirm,
   Esc/Backspace = Back, P = Power (hold to sleep, press to wake). The on-screen buttons work too.
+  On the X4 Pro: arrows = the side keys, H/Esc/Backspace = Home, P = Power.
 * **Console:** the firmware's serial log (USB-serial-JTAG and UART0).
 * **Speed:** runs paced to real time; 2×, 4× and "max" are available. Idle time (the firmware
   waiting for input or the panel) is skipped, so an idle device costs almost no CPU.
@@ -61,9 +72,9 @@ are still written to `<plugin>/events.jsonl`, which you can download from the fi
 ### GitHub Pages
 
 `.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
-to `main` (or a manual run). Each deploy puts the latest CrossPoint release's X4 Classic build in
-`web/firmware/`; the file is kept in the Actions cache by release tag, so it is only downloaded
-again when a new release is out. A new release reaches the page with the next deploy.
+to `main` (or a manual run). Each deploy puts the latest CrossPoint release's X4 Classic and X4 Pro
+builds in `web/firmware/`; the files are kept in the Actions cache by release tag, so they are
+only downloaded again when a new release is out. A new release reaches the page with the next deploy.
 Set the repository's Pages source to "GitHub Actions" once
 (Settings → Pages → Build and deployment).
 
@@ -78,7 +89,9 @@ cargo build --release
     --shots shots/ --pgm final.pgm
 ```
 
-`--press t:button:secs` holds a button (e.g. `0:power:2` to power on stock firmware);
+`--press t:button:secs` holds a button (e.g. `0:power:2` to power on stock firmware; `home`
+is the X4 Pro Home key); `--tap t:x:y[:secs]` touches the X4 Pro screen at panel pixel (x, y)
+of the 800×480 panel; `--board x4c|x4pro` overrides the device detected from the firmware;
 `--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM;
 `--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
 seconds; `--unknown` logs unhandled MMIO; `--itrace N`/`--ctrace core:cycle:count` trace
@@ -93,13 +106,15 @@ instructions.
 | Memory | Internal SRAM, RTC memory, flash and PSRAM through the cache MMU, 8 MB octal PSRAM (mode-register detection) |
 | Boot | Mask ROM from Espressif's ROM ELF, then the real 2nd-stage bootloader and app |
 | Peripherals | Interrupt matrix, systimer, timer groups, RTC_CNTL (reset, deep sleep, wake on GPIO), SPI0/1 flash commands (read/write/erase, so NVS works), SHA accelerator (SHA-1/2, register mode), GPIO, UART0, USB-serial-JTAG, RNG, I2C master command engine; other blocks read as plain registers |
-| Display | UltraChip UC81xx on GP-SPI2, CPU or GDMA transfers, VER (0x70) reads with panel ID 0x41 (UC8279): resolution/window commands, PSR scan directions, old/new RAM planes, partial refreshes, BUSY timing, and custom-LUT refreshes. For those, the uploaded waveform tables are run per pixel, so grayscale text anti-aliasing and four-tone image pages come out right |
+| Display | UltraChip UC81xx on GP-SPI2, CPU or GDMA transfers, VER (0x70) reads with panel ID 0x41 (UC8279), also through the bit-banged FLG/VER probe the X4 Pro firmware runs at boot: resolution/window commands, PSR scan directions, old/new RAM planes, partial refreshes, BUSY timing, and custom-LUT refreshes. For those, the uploaded waveform tables are run per pixel, so grayscale text anti-aliasing and four-tone image pages come out right |
 | SD card | DesignWare SDMMC host with IDMAC and an SDHC card model, backed by a sparse in-memory disk with a FAT32 formatter and file writer (`core/src/fat.rs`) |
-| I2C devices | PCF8563-style RTC (set from the host clock), CW2017 fuel gauge (87 %), QMI8658 IMU ID |
-| Buttons | Up GPIO0, Down GPIO7, Power GPIO3, Left GPIO5, Right GPIO2, Confirm GPIO8, Back GPIO9 (active low) |
+| I2C devices | PCF8563-style RTC (set from the host clock), CW2017 fuel gauge (87 %); X4 Classic: QMI8658 IMU ID; X4 Pro: GT911 touch controller (single touch and the Home key, INT on GPIO10, reset/address strap on GPIO4, power rail on GPIO2) |
+| Buttons | X4 Classic: Up GPIO0, Down GPIO7, Power GPIO3, Left GPIO5, Right GPIO2, Confirm GPIO8, Back GPIO9 (active low). X4 Pro: Up GPIO0, Down GPIO7, Power GPIO3 |
+| Board differences | X4 Classic panel: DC GPIO14, RST GPIO10, BUSY GPIO18; X4 Pro panel: DC GPIO18, RST GPIO14, BUSY GPIO6 (`core/src/board.rs`) |
 
 Not emulated: Wi-Fi/Bluetooth (the radio is absent, so file transfer over Wi-Fi does not work),
-USB mass storage, audio, cycle-accurate timing.
+USB mass storage, audio, the X4 Pro frontlight (its PWM is ignored), multi-touch,
+cycle-accurate timing.
 
 Performance is about 55 MIPS in Chrome and 70–110 MIPS natively. That is well above real time
 for CrossPoint, which spends most of its time idle.
@@ -112,8 +127,9 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   bus.rs       memory map, MMU, caches         periph.rs  SoC peripherals
   loader.rs    ROM + image loader              flash.rs   SPI flash / PSRAM commands
   display.rs   e-paper controller + panel      sdmmc.rs   SD host + card
-  sha.rs       SHA accelerator
+  sha.rs       SHA accelerator                 board.rs   X4 Classic / X4 Pro differences
   fat.rs       FAT32 disk                      i2c.rs     I2C bus + devices
+  touch.rs     GT911 touch controller (X4 Pro)
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner
 web/       the browser UI (index.html, app.js, worker.js) + esp32s3_rom.bin + xtemu.wasm

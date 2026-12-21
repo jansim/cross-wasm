@@ -10,11 +10,14 @@ let lastFrame = -1;
 let debt = 0;            // emulated cycles owed to the wall clock
 let lastTick = 0;
 let statT = 0, statInsns = 0, statEmu = 0;
-// Button changes are queued in emulated time so that even a very short tap
-// is held long enough (MIN_GAP) for the firmware's debouncing to see it.
+// Button, Home-key and touch changes are queued in emulated time so that even
+// a very short tap is held long enough (MIN_GAP) for the firmware to see it.
+// Touch moves keep their order but need no gap.
 const MIN_GAP = 0.08 * HZ;
-let pending = [];         // {pin, down, at}
+let pending = [];         // {apply, at}
 let lastEventAt = 0;
+let firmware = null;      // the loaded image, to reload it as another device
+const BOARDS = ['X4 Classic', 'X4 Pro'];
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -46,9 +49,11 @@ function localUnixTime() {
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
 }
 
-function load(fw) {
+// board: 0 = X4 Classic, 1 = X4 Pro, 'auto' = from the image.
+function load(fw, board) {
+  firmware = fw;
   const [p, n] = put(new Uint8Array(fw));
-  const r = x.xt_load(p, n, 2048);
+  const r = x.xt_load(p, n, 2048, board === 'auto' ? 255 : board);
   x.xt_free(p, n);
   if (r !== 0) {
     postMessage({ type: 'error', text: 'Could not load firmware: ' + bufText() });
@@ -61,7 +66,9 @@ function load(fw) {
   debt = 0;
   lastTick = performance.now();
   statT = lastTick; statInsns = x.xt_insns(); statEmu = x.xt_time();
-  postMessage({ type: 'loaded' });
+  const b = x.xt_board();
+  postMessage({ type: 'loaded', board: b, auto: board === 'auto' });
+  postMessage({ type: 'console', text: `[emulator] device: ${BOARDS[b]}${board === 'auto' ? ' (from the firmware)' : ''}\n` });
   sendFiles();
 }
 
@@ -91,19 +98,16 @@ function sendFiles() {
 
 function nowCycles() { return x.xt_time() * HZ; }
 
-function queueButton(pin, down) {
-  const at = Math.max(nowCycles(), lastEventAt + MIN_GAP);
+function queue(apply, gap = MIN_GAP) {
+  const at = Math.max(nowCycles(), lastEventAt + gap);
   lastEventAt = at;
-  pending.push({ pin, down, at });
+  pending.push({ apply, at });
 }
 
-// Apply due button events; return how many cycles may run before the next one.
+// Apply due input events; return how many cycles may run before the next one.
 function applyButtons(limit) {
   const now = nowCycles();
-  while (pending.length && pending[0].at <= now) {
-    const e = pending.shift();
-    x.xt_button(e.pin, e.down ? 1 : 0);
-  }
+  while (pending.length && pending[0].at <= now) pending.shift().apply();
   return pending.length ? Math.max(1, Math.min(limit, pending[0].at - now)) : limit;
 }
 
@@ -166,9 +170,20 @@ onmessage = (e) => {
   const m = e.data;
   if (!x) return;
   switch (m.type) {
-    case 'load': load(m.data); break;
+    case 'load': load(m.data, m.board); break;
+    case 'board':
+      // the same firmware as another device (keeps the SD card)
+      if (firmware) load(firmware, m.board);
+      break;
     case 'button':
-      if (loaded) queueButton(m.pin, m.down);
+      if (loaded) queue(() => x.xt_button(m.pin, m.down ? 1 : 0));
+      break;
+    case 'home':
+      if (loaded) queue(() => x.xt_home(m.down ? 1 : 0));
+      break;
+    case 'touch':
+      // panel pixels; moves need no gap, presses and lifts do
+      if (loaded) queue(() => x.xt_touch(m.x, m.y, m.down ? 1 : 0), m.move ? 0 : MIN_GAP);
       break;
     case 'reset':
       if (loaded) { x.xt_reset(); x.xt_set_time(localUnixTime()); lastFrame = -1; }

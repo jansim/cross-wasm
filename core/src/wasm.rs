@@ -3,6 +3,7 @@
 //! shared staging buffer (`xt_buf_ptr`, with its length returned by the call
 //! that filled it or by `xt_buf_len`).
 
+use crate::board::Board;
 use crate::machine::Machine;
 use std::cell::RefCell;
 
@@ -68,15 +69,23 @@ pub unsafe extern "C" fn xt_set_rom(p: *const u8, n: u32) {
 }
 
 /// Create a machine with a blank SD card, install a firmware image (a merged
-/// 16 MiB flash dump, or an app .bin) and boot it. Returns 0 or -1 (error text in buf).
+/// 16 MiB flash dump, or an app .bin) and boot it. `board`: 0 = X4 Classic,
+/// 1 = X4 Pro, anything else = detect from the image (X4 Classic when it
+/// names neither). Returns 0 or -1 (error text in buf).
 #[no_mangle]
-pub unsafe extern "C" fn xt_load(p: *const u8, n: u32, sd_mib: u32) -> i32 {
+pub unsafe extern "C" fn xt_load(p: *const u8, n: u32, sd_mib: u32, board: u32) -> i32 {
     let rom = ROM.with(|r| r.borrow().clone());
     let mut m = match Machine::new(&rom) {
         Ok(m) => m,
         Err(e) => return err(e),
     };
-    if let Err(e) = m.load_firmware(bytes(p, n)) {
+    let fw = bytes(p, n);
+    let board = match board {
+        0 | 1 => Board::from_id(board),
+        _ => Board::detect(fw).unwrap_or_default(),
+    };
+    m.set_board(board);
+    if let Err(e) = m.load_firmware(fw) {
         return err(e);
     }
     // keep the card from a previous session
@@ -166,6 +175,25 @@ pub extern "C" fn xt_fb_frame() -> u32 {
 #[no_mangle]
 pub extern "C" fn xt_button(pin: u32, pressed: u32) {
     with(|m| m.set_gpio_input(pin, pressed == 0), ())
+}
+
+/// The emulated device: 0 = X4 Classic, 1 = X4 Pro.
+#[no_mangle]
+pub extern "C" fn xt_board() -> u32 {
+    with(|m| m.board().id(), 0)
+}
+
+/// Touch the screen at panel pixel (x, y) of the 800x480 panel (down = 1), or
+/// lift the finger (down = 0). X4 Pro only.
+#[no_mangle]
+pub extern "C" fn xt_touch(x: u32, y: u32, down: u32) {
+    with(|m| m.set_touch(if down != 0 { Some((x, y)) } else { None }), ())
+}
+
+/// Press (1) or release (0) the X4 Pro's capacitive Home key.
+#[no_mangle]
+pub extern "C" fn xt_home(down: u32) {
+    with(|m| m.set_home_key(down != 0), ())
 }
 
 /// Console output (USB-serial-JTAG + UART0) since the last call; length in buf.

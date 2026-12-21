@@ -1,6 +1,7 @@
 //! I2C0 master controller (command-list engine) and the devices on the
-//! X4C bus: PCF8563-compatible RTC (0x51), CW2017 fuel gauge (0x63) and a
-//! QMI8658 IMU (0x6B). Transactions complete instantly.
+//! bus: PCF8563-compatible RTC (0x51) and CW2017 fuel gauge (0x63) on both
+//! boards, plus a QMI8658 IMU (0x6B) on the X4C or the GT911 touch controller
+//! (0x5D/0x14) on the X4 Pro. Transactions complete instantly.
 use crate::periph::{Periph, CPU_HZ};
 use std::collections::VecDeque;
 
@@ -19,18 +20,25 @@ pub struct Device {
     ptr: u8,
 }
 
+#[derive(Clone, Copy)]
+enum Target {
+    Dev(usize),
+    Touch,
+}
+
 pub struct I2cBus {
     pub int_raw: u32,
     tx: VecDeque<u8>,
     rx: VecDeque<u8>,
     /// Device addressed in the current transaction (None: not addressed / NACKed).
-    cur: Option<usize>,
+    cur: Option<Target>,
     read_mode: bool,
     /// Next written byte is an address byte (after START/RESTART).
     want_addr: bool,
     /// First data byte of a write sets the register pointer.
     want_ptr: bool,
     pub devices: Vec<Device>,
+    pub touch: Option<crate::touch::Gt911>,
     /// Unix time (seconds) of the RTC at emulated time zero.
     pub rtc_base: i64,
 }
@@ -60,7 +68,16 @@ impl I2cBus {
             want_addr: true,
             want_ptr: false,
             devices: vec![rtc, gauge, imu],
+            touch: None,
             rtc_base: 1_767_225_600, // 2026-01-01; the front-end sets the host time
+        }
+    }
+
+    /// The X4 Pro bus: no IMU, a GT911 instead.
+    pub fn set_board(&mut self, board: crate::board::Board) {
+        if board.has_touch() {
+            self.devices.retain(|d| d.addr != 0x6B);
+            self.touch = Some(crate::touch::Gt911::new());
         }
     }
 
@@ -110,11 +127,26 @@ impl I2cBus {
             self.want_addr = false;
             let a = v >> 1;
             self.read_mode = v & 1 != 0;
-            self.cur = self.devices.iter().position(|d| d.addr == a);
+            self.cur = self.devices.iter().position(|d| d.addr == a).map(Target::Dev);
+            if self.cur.is_none() {
+                if let Some(t) = self.touch.as_mut().filter(|t| t.present() && t.addr == a) {
+                    if !self.read_mode {
+                        t.start_write();
+                    }
+                    self.cur = Some(Target::Touch);
+                }
+            }
             self.want_ptr = !self.read_mode;
             return self.cur.is_some();
         }
-        let Some(i) = self.cur else { return false };
+        let Some(cur) = self.cur else { return false };
+        let i = match cur {
+            Target::Dev(i) => i,
+            Target::Touch => {
+                self.touch.as_mut().unwrap().write(v);
+                return true;
+            }
+        };
         if self.want_ptr {
             self.want_ptr = false;
             self.devices[i].ptr = v;
@@ -158,7 +190,8 @@ impl I2cBus {
                     // READ
                     for _ in 0..num {
                         let v = match bus.cur {
-                            Some(i) if bus.read_mode => bus.dev_read(i, cycles),
+                            Some(Target::Dev(i)) if bus.read_mode => bus.dev_read(i, cycles),
+                            Some(Target::Touch) if bus.read_mode => bus.touch.as_mut().unwrap().read(),
                             _ => 0xff,
                         };
                         if bus.rx.len() < 32 {
@@ -208,6 +241,10 @@ pub fn write(p: &mut Periph, off: u32, v: u32) {
             if v & (1 << 5) != 0 {
                 I2cBus::run(p);
                 p.irq_dirty = true;
+                if p.i2c.touch.is_some() {
+                    // clearing the touch status releases INT
+                    p.gpio_update();
+                }
             }
         }
         0x18 => {

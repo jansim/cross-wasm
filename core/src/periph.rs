@@ -73,6 +73,7 @@ pub struct Periph {
     pub rng: u64,
     pub sleep_req: bool,
     pub flash_chip: crate::flash::FlashChip,
+    pub board: crate::board::Board,
 }
 
 impl Periph {
@@ -115,6 +116,7 @@ impl Periph {
             rng: 0x1234_5678_9abc_def1,
             sleep_req: false,
             flash_chip: Default::default(),
+            board: Default::default(),
         };
         p.init_regs();
         p
@@ -161,15 +163,35 @@ impl Periph {
         (x.wrapping_mul(0x2545F4914F6CDD1D) >> 32) as u32
     }
 
+    /// Select the device model: pin map and the devices on the I2C bus.
+    pub fn set_board(&mut self, board: crate::board::Board) {
+        self.board = board;
+        self.display.pins = board.panel_pins();
+        self.display.bitbang = board == crate::board::Board::X4Pro;
+        self.i2c.set_board(board);
+    }
+
     pub fn gpio_in(&self) -> u64 {
-        let mut v = (self.gpio_out & self.gpio_en) | (self.gpio_ext & !self.gpio_en);
-        // display BUSY_N on GPIO18 (UC8279: low while busy)
+        let mut ext = self.gpio_ext;
+        // display BUSY_N (UC8279: low while busy)
+        let busy = 1u64 << self.display.pins.busy;
         if self.display.busy(self.cycles) {
-            v &= !(1 << 18);
+            ext &= !busy;
         } else {
-            v |= 1 << 18;
+            ext |= busy;
         }
-        v
+        // controller-driven SDA during a bit-banged read
+        if let Some(b) = self.display.sda_out {
+            let sda = 1u64 << self.display.pins.mosi;
+            ext = if b { ext | sda } else { ext & !sda };
+        }
+        // touch INT (held low while a report is pending)
+        if let Some(t) = &self.i2c.touch {
+            if !t.int_high() {
+                ext &= !(1u64 << crate::board::TOUCH_INT);
+            }
+        }
+        (self.gpio_out & self.gpio_en) | (ext & !self.gpio_en)
     }
 
     /// Re-evaluate GPIO edge interrupts.
@@ -328,6 +350,10 @@ impl Periph {
         if self.display.tick(self.cycles) {
             self.gpio_update();
         }
+        let now = self.cycles;
+        if self.i2c.touch.as_mut().is_some_and(|t| t.tick(now)) {
+            self.gpio_update();
+        }
     }
 
     pub fn tg_value(&self, g: usize, ti: usize) -> u64 {
@@ -377,6 +403,9 @@ impl Periph {
             }
         }
         if let Some(d) = self.display.cycles_to_event(self.cycles) {
+            best = best.min(d);
+        }
+        if let Some(d) = self.i2c.touch.as_ref().and_then(|t| t.cycles_to_event(self.cycles)) {
             best = best.min(d);
         }
         best
@@ -618,9 +647,13 @@ pub fn write(sys: &mut Sys, core: usize, a: u32, v: u32) {
                 _ => p.set(a, v),
             }
             if off <= 0x34 {
-                let out = p.gpio_in();
+                let (out, en) = (p.gpio_out, p.gpio_en);
+                if let Some(t) = p.i2c.touch.as_mut() {
+                    t.gpio(out, en);
+                }
+                let levels = p.gpio_in();
                 let cyc = p.cycles;
-                p.display.gpio(out, cyc);
+                p.display.gpio(levels, en, cyc);
             }
             p.irq_dirty = true;
             p.gpio_update();

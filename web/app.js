@@ -1,6 +1,8 @@
 'use strict';
 
-// GPIO numbers of the X4 Classic buttons (active low)
+// GPIO numbers of the buttons (active low). The X4 Pro has only the two side
+// keys (up/down) and power; Back/Confirm come from the touchscreen and the
+// capacitive Home key ('home', not a GPIO).
 const PINS = { up: 0, down: 7, power: 3, left: 5, right: 2, confirm: 8, back: 9 };
 const KEYS = {
   ArrowUp: 'up', PageUp: 'up',
@@ -10,6 +12,13 @@ const KEYS = {
   Escape: 'back', Backspace: 'back',
   p: 'power', P: 'power',
 };
+const PRO_KEYS = {
+  ArrowUp: 'up', PageUp: 'up', ArrowLeft: 'up',
+  ArrowDown: 'down', PageDown: 'down', ArrowRight: 'down',
+  Escape: 'home', Backspace: 'home', h: 'home', H: 'home',
+  p: 'power', P: 'power',
+};
+const X4C = 0, X4PRO = 1;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('screen');
@@ -23,6 +32,26 @@ let paused = false;
 let landscape = false;
 let lastFrame = null;
 const held = new Set();
+let board = X4C;          // the device running (from the worker)
+
+// ---- device model ----------------------------------------------------------------
+
+// The device selector: 'auto' (from the firmware) or a board number.
+// ?device=x4pro / x4c preselects one.
+{
+  const want = (new URLSearchParams(location.search).get('device') || '').toLowerCase();
+  if (want === 'x4pro' || want === 'pro') $('model').value = String(X4PRO);
+  else if (want === 'x4c' || want === 'classic') $('model').value = String(X4C);
+}
+function modelChoice() {
+  const v = $('model').value;
+  return v === 'auto' ? 'auto' : +v;
+}
+function showBoard() {
+  const b = loaded ? board : modelChoice() === X4PRO ? X4PRO : X4C;
+  document.body.classList.toggle('pro', b === X4PRO);
+}
+showBoard();
 
 // ---- screen ----------------------------------------------------------------
 
@@ -99,7 +128,13 @@ worker.onmessage = (e) => {
   const m = e.data;
   switch (m.type) {
     case 'ready': ready = true; readyWaiters.splice(0).forEach(f => f()); break;
-    case 'loaded': setLoaded(); toast('Firmware loaded, booting…'); break;
+    case 'loaded':
+      for (const n of [...held]) press(n, false);
+      board = m.board;
+      setLoaded();
+      showBoard();
+      toast(`Firmware loaded as ${board === X4PRO ? 'X4 Pro' : 'X4 Classic'}, booting…`);
+      break;
     case 'frame': lastFrame = m; draw(); break;
     case 'console': log(m.text); break;
     case 'error': toast(m.text, true); log('[emulator] ' + m.text + '\n'); break;
@@ -191,7 +226,7 @@ async function handleFiles(list, forceSd = false) {
   const img = loose.find(it => /\.(img|iso)$/i.test(it.rel));
   if (fw) {
     const data = await fw.file.arrayBuffer();
-    worker.postMessage({ type: 'load', data }, [data]);
+    worker.postMessage({ type: 'load', data, board: modelChoice() }, [data]);
     log(`[emulator] loading ${fw.rel} (${fmtSize(fw.file.size)})\n`);
   }
   if (img) {
@@ -314,11 +349,14 @@ async function getBin(url) {
 }
 
 // The copy of the latest release deployed with this page: {tag, name, file}.
-async function mirroredRelease() {
+// latest.json names the X4 Classic build (name) and the X4 Pro build (pro).
+async function mirroredRelease(pro) {
   let m;
   try { m = await getJson('firmware/latest.json'); }
   catch { throw new Error('this deployment has no copy of the latest release'); }
-  return { tag: m.tag, name: m.name, file: 'firmware/' + m.name };
+  const name = pro ? m.pro : m.name;
+  if (!name) throw new Error(`this deployment has no copy of the ${pro ? 'X4 Pro' : 'X4 Classic'} build`);
+  return { tag: m.tag, name, file: 'firmware/' + name };
 }
 
 const sameTag = (a, b) => a.replace(/^v/i, '') === b.replace(/^v/i, '');
@@ -332,7 +370,8 @@ async function loadRelease(tag = 'latest') {
   toast(`Looking up ${label}…`);
   try {
     if (!ready) await new Promise(res => { readyWaiters.push(res); });
-    const got = await mirroredRelease();
+    const pro = modelChoice() === X4PRO;
+    const got = await mirroredRelease(pro);
     if (tag !== 'latest' && !sameTag(tag, got.tag)) {
       throw new Error(`only the latest release (${got.tag}) can be loaded from here`);
     }
@@ -340,11 +379,12 @@ async function loadRelease(tag = 'latest') {
     const data = await getBin(got.file);
     log(`[emulator] loading ${got.name} (CrossPoint ${got.tag}, ${fmtSize(data.byteLength)})\n`);
     $('latest-info').textContent = `CrossPoint ${got.tag}`;
-    worker.postMessage({ type: 'load', data }, [data]);
+    worker.postMessage({ type: 'load', data, board: modelChoice() }, [data]);
   } catch (err) {
     toast(`Could not load ${label}: ${err.message}`, true);
     log(`[emulator] could not load ${label}: ${err.message}\n` +
-      `[emulator] download it from https://github.com/${REPO}/releases and drop the -x4c.bin here\n`);
+      `[emulator] download it from https://github.com/${REPO}/releases and drop the ` +
+      `${modelChoice() === X4PRO ? '-x4pro.bin' : '-x4c.bin'} here\n`);
   } finally {
     fetching = false;
     btns.forEach(b => b.classList.remove('busy'));
@@ -377,8 +417,11 @@ function press(name, down) {
   if (down === held.has(name)) return;
   if (down) held.add(name); else held.delete(name);
   document.querySelectorAll(`[data-btn="${name}"]`).forEach(b => b.classList.toggle('pressed', down));
-  worker.postMessage({ type: 'button', pin: PINS[name], down });
+  if (name === 'home') worker.postMessage({ type: 'home', down });
+  else worker.postMessage({ type: 'button', pin: PINS[name], down });
 }
+
+const keyName = (key) => (board === X4PRO ? PRO_KEYS : KEYS)[key];
 
 for (const b of document.querySelectorAll('[data-btn]')) {
   const name = b.dataset.btn;
@@ -389,16 +432,55 @@ for (const b of document.querySelectorAll('[data-btn]')) {
 
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
-  const name = KEYS[e.key];
+  const name = keyName(e.key);
   if (!name) return;
   e.preventDefault();
   if (!e.repeat) press(name, true);
 });
 window.addEventListener('keyup', (e) => {
-  const name = KEYS[e.key];
+  const name = keyName(e.key);
   if (name) press(name, false);
 });
 window.addEventListener('blur', () => { for (const n of [...held]) press(n, false); });
+
+// ---- touchscreen (X4 Pro) -------------------------------------------------------
+
+// A pointer position on the canvas as panel pixels (800x480 landscape); the
+// portrait view is the panel turned a quarter clockwise (see draw()).
+function panelPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  const cx = Math.floor((e.clientX - r.left) / r.width * canvas.width);
+  const cy = Math.floor((e.clientY - r.top) / r.height * canvas.height);
+  const clamp = (v, n) => Math.max(0, Math.min(n - 1, v));
+  if (landscape) return [clamp(cx, 800), clamp(cy, 480)];
+  return [clamp(cy, 800), clamp(479 - cx, 480)];
+}
+
+let touching = null;  // pointerId of the finger on the screen
+let lastTouch = null;
+function touch(e, down, move = false) {
+  const [x, y] = down ? panelPoint(e) : lastTouch;
+  if (move && lastTouch && x === lastTouch[0] && y === lastTouch[1]) return;
+  lastTouch = [x, y];
+  worker.postMessage({ type: 'touch', x, y, down, move });
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (!loaded || board !== X4PRO || touching !== null || e.button > 0) return;
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  touching = e.pointerId;
+  touch(e, true);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId === touching) touch(e, true, true);
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(ev, (e) => {
+    if (e.pointerId !== touching) return;
+    touching = null;
+    touch(e, false);
+  });
+}
 
 // ---- controls ----------------------------------------------------------------
 
@@ -409,6 +491,11 @@ $('pause').onclick = () => {
   worker.postMessage({ type: 'pause', value: paused });
 };
 $('speed').onchange = (e) => worker.postMessage({ type: 'speed', value: +e.target.value });
+$('model').onchange = () => {
+  showBoard();
+  // run the loaded firmware as the chosen device
+  if (loaded) worker.postMessage({ type: 'board', board: modelChoice() });
+};
 $('landscape').onchange = (e) => {
   landscape = e.target.checked;
   $('device').classList.toggle('landscape', landscape);

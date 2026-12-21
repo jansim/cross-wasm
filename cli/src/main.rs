@@ -1,4 +1,5 @@
 use std::io::Write;
+use xtemu::board::Board;
 use xtemu::machine::Machine;
 
 struct Syms(Vec<(u32, u32, String)>);
@@ -36,6 +37,13 @@ impl Syms {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Ev {
+    Gpio(u32, bool),
+    Touch(Option<(u32, u32)>),
+    Home(bool),
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut rom = "web/esp32s3_rom.bin".to_string();
@@ -51,8 +59,9 @@ fn main() {
     let mut watch: Option<(u32, u32)> = None;
     let mut panel_rev: Option<u8> = None;
     let mut sd_files: Vec<(String, String)> = vec![];
-    // button presses: (time in cycles, gpio, pressed)
-    let mut events: Vec<(u64, u32, bool)> = vec![];
+    // input events: (time in cycles, event)
+    let mut events: Vec<(u64, Ev)> = vec![];
+    let mut board_arg = "auto".to_string();
     let mut shots = String::new();
     let mut i = 1;
     while i < args.len() {
@@ -77,10 +86,28 @@ fn main() {
                     let mut parts = ev.split(':');
                     let (t, b) = (parts.next().unwrap(), parts.next().unwrap());
                     let hold = parts.next().map(|h| (h.parse::<f64>().unwrap() * 240e6) as u64).unwrap_or(24_000_000);
-                    let pin = match b { "up" => 0, "down" => 7, "power" => 3, "left" => 5, "right" => 2, "confirm" | "ok" => 8, "back" => 9, x => x.parse().unwrap() };
                     let t = (t.parse::<f64>().unwrap() * 240e6) as u64;
-                    events.push((t, pin, true));
-                    events.push((t + hold, pin, false));
+                    if b == "home" {
+                        events.push((t, Ev::Home(true)));
+                        events.push((t + hold, Ev::Home(false)));
+                        continue;
+                    }
+                    let pin = match b { "up" => 0, "down" => 7, "power" => 3, "left" => 5, "right" => 2, "confirm" | "ok" => 8, "back" => 9, x => x.parse().unwrap() };
+                    events.push((t, Ev::Gpio(pin, true)));
+                    events.push((t + hold, Ev::Gpio(pin, false)));
+                }
+                i += 1;
+            }
+            "--board" => { board_arg = args[i + 1].clone(); i += 1; }
+            "--tap" => {
+                // --tap 3.0:400:240[,5.0:700:100:0.8] (time:x:y[:hold], panel pixels; X4 Pro)
+                for ev in args[i + 1].split(',') {
+                    let v: Vec<&str> = ev.split(':').collect();
+                    let t = (v[0].parse::<f64>().unwrap() * 240e6) as u64;
+                    let (x, y): (u32, u32) = (v[1].parse().unwrap(), v[2].parse().unwrap());
+                    let hold = v.get(3).map(|h| (h.parse::<f64>().unwrap() * 240e6) as u64).unwrap_or(24_000_000);
+                    events.push((t, Ev::Touch(Some((x, y)))));
+                    events.push((t + hold, Ev::Touch(None)));
                 }
                 i += 1;
             }
@@ -101,7 +128,15 @@ fn main() {
     if let Some(r) = panel_rev {
         m.sys.p.display.chip_rev = r;
     }
-    m.load_firmware(&std::fs::read(&fw).unwrap()).unwrap();
+    let fw_bytes = std::fs::read(&fw).unwrap();
+    let board = match board_arg.as_str() {
+        "x4c" | "classic" => Board::X4Classic,
+        "x4pro" | "pro" => Board::X4Pro,
+        _ => Board::detect(&fw_bytes).unwrap_or_default(),
+    };
+    eprintln!("board: {}", board.name());
+    m.set_board(board);
+    m.load_firmware(&fw_bytes).unwrap();
     m.sd_format(2048);
     for (h, c) in &sd_files { m.sd_write_file(c, &std::fs::read(h).unwrap()).unwrap(); }
     m.boot().unwrap();
@@ -117,12 +152,13 @@ fn main() {
     let t0 = std::time::Instant::now();
     let mut done = 0u64;
     let mut insns0 = 0u64;
-    events.sort();
+    events.sort_by_key(|e| e.0);
     let mut ev_i = 0;
     let mut shot_n = 0;
     while done < total {
         while ev_i < events.len() && events[ev_i].0 <= done {
-            let (_, pin, pressed) = events[ev_i];
+            let ev = events[ev_i].1;
+            let pressed = matches!(ev, Ev::Gpio(_, true) | Ev::Home(true) | Ev::Touch(Some(_)));
             if pressed && !shots.is_empty() {
                 let path = format!("{}/shot{:02}.pgm", shots, shot_n);
                 shot_n += 1;
@@ -130,7 +166,11 @@ fn main() {
                 write!(f, "P5\n800 480\n255\n").unwrap();
                 f.write_all(&m.sys.p.display.visible).unwrap();
             }
-            m.set_gpio_input(pin, !pressed);
+            match ev {
+                Ev::Gpio(pin, down) => m.set_gpio_input(pin, !down),
+                Ev::Touch(p) => m.set_touch(p),
+                Ev::Home(down) => m.set_home_key(down),
+            }
             ev_i += 1;
         }
     if let Some((core, start, count)) = ctrace { if done >= start {

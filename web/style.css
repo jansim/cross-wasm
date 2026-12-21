@@ -109,6 +109,10 @@ a.button { text-decoration: none; display: inline-block; }
   border-radius: 0 6px 6px 0;
 }
 .btn.side.power { top: 40px; height: 34px; }
+.btn.home { min-width: 96px; border-radius: 15px; }
+/* X4 Classic: four front keys; X4 Pro: touchscreen and a Home key */
+body.pro .classic-only, body:not(.pro) .pro-only { display: none; }
+body.pro #screen { cursor: pointer; touch-action: none; }
 .btn.side.up { top: 120px; }
 .btn.side.down { top: 182px; }
 

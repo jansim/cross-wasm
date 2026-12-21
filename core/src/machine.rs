@@ -18,6 +18,9 @@ pub struct Machine {
     pub idle_cycles: u64,
     /// Register-window return addresses of both cores at the last restart (debugging).
     pub restart_snapshot: Vec<(u32, Vec<u32>)>,
+    /// Host touch input (X4 Pro): contact in panel pixels, Home key.
+    touch_point: Option<(u32, u32)>,
+    home_key: bool,
 }
 
 impl Machine {
@@ -34,7 +37,38 @@ impl Machine {
             restarts: 0,
             idle_cycles: 0,
             restart_snapshot: vec![],
+            touch_point: None,
+            home_key: false,
         })
+    }
+
+    /// Select the device model. Call before `boot`.
+    pub fn set_board(&mut self, board: crate::board::Board) {
+        self.sys.p.set_board(board);
+    }
+
+    pub fn board(&self) -> crate::board::Board {
+        self.sys.p.board
+    }
+
+    /// Touch contact in panel pixels (800x480), or None when lifted.
+    pub fn set_touch(&mut self, point: Option<(u32, u32)>) {
+        self.touch_point = point;
+        self.update_touch();
+    }
+
+    /// The X4 Pro's capacitive Home key, below the screen.
+    pub fn set_home_key(&mut self, down: bool) {
+        self.home_key = down;
+        self.update_touch();
+    }
+
+    fn update_touch(&mut self) {
+        let (point, home) = (self.touch_point, self.home_key);
+        if let Some(t) = self.sys.p.i2c.touch.as_mut() {
+            t.set_input(point, home);
+            self.sys.p.irq_dirty = true;
+        }
     }
 
     pub fn load_firmware(&mut self, file: &[u8]) -> Result<(), String> {
@@ -66,6 +100,7 @@ impl Machine {
         sys.p.reset_reason = reason;
         sys.p.log_unknown = old_p.log_unknown;
         sys.p.flash_chip.dirty = old_p.flash_chip.dirty;
+        sys.p.set_board(old_p.board);
         self.sys = sys;
         self.cpus = [Cpu::new(0), Cpu::new(1)];
         self.halted = None;
