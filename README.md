@@ -45,8 +45,11 @@ checked in, so you can also serve `web/` without building anything.
   [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
   X3 use an ESP32-C3). The start screen's firmware dropdown lists the current versions from
   Xteink's API; picking one turns **Load** into **Download**, since Xteink's CDN doesn't allow
-  other sites to fetch the file. Drop it in afterwards. It powers on only when Power is held for about 2 s, so after loading it,
-  hold P. On a fresh card it opens a factory menu over the language screen; Back closes it.
+  other sites to fetch the file. Drop it in afterwards. It stays on only while Power is held for
+  about 2 s after switching on, so the emulator holds Power for you after loading it, after
+  **Restart** and after the card changes; to switch it back on after a long press of P turned it
+  off, a short press of P is enough. On first start it opens a factory menu over the language
+  screen; Back closes it.
 * **SD card:** a 2 GB FAT32 card is inserted at boot, with Shakespeare's *Romeo and Juliet*
   ([Standard Ebooks](https://standardebooks.org/ebooks/william-shakespeare/romeo-and-juliet), public
   domain) in `/Books/`. The files are listed in `web/sd/index.json`; **Blank card** gives an empty one. Drop EPUBs or other files to copy
