@@ -98,7 +98,7 @@ function setLoaded() {
 worker.onmessage = (e) => {
   const m = e.data;
   switch (m.type) {
-    case 'ready': ready = true; break;
+    case 'ready': ready = true; readyWaiters.splice(0).forEach(f => f()); break;
     case 'loaded': setLoaded(); toast('Firmware loaded, booting…'); break;
     case 'frame': lastFrame = m; draw(); break;
     case 'console': log(m.text); break;
@@ -243,6 +243,109 @@ $('pick-img').onchange = async (e) => {
   const data = await f.arrayBuffer();
   worker.postMessage({ type: 'sdimage', data }, [data]);
 };
+
+// ---- CrossPoint releases -----------------------------------------------------
+
+// Releases attach one app image per device; the X4 Classic build is
+// crosspoint-<version>-x4c.bin. The GitHub API answers cross-origin requests,
+// but release downloads may not, so the Pages deployment mirrors the latest
+// build under firmware/ (see .github/workflows/pages.yml) as a fallback.
+const REPO = 'crosspoint-reader/crosspoint-reader';
+const ASSET = /^crosspoint-.*-x4c\.bin$/;
+let fetching = false;
+const readyWaiters = [];  // resolved when the worker is ready
+
+async function getJson(url) {
+  const r = await fetch(url, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+}
+
+async function getBin(url, headers = {}) {
+  const r = await fetch(url, { headers });
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.arrayBuffer();
+}
+
+// The release with the given tag from the GitHub API, or the latest one.
+async function githubRelease(tag) {
+  const rel = await getJson(`https://api.github.com/repos/${REPO}/releases/` +
+    (tag === 'latest' ? 'latest' : 'tags/' + encodeURIComponent(tag)));
+  const asset = rel.assets.find(a => ASSET.test(a.name));
+  if (!asset) throw new Error(`release ${rel.tag_name} has no X4 Classic (x4c) build`);
+  return { tag: rel.tag_name, name: asset.name, url: asset.url };
+}
+
+// The copy of the latest release deployed with this page: {tag, name, file}.
+async function mirroredRelease() {
+  const m = await getJson('firmware/latest.json');
+  return { tag: m.tag, name: m.name, file: 'firmware/' + m.name };
+}
+
+async function loadRelease(tag = 'latest') {
+  if (fetching) return;
+  fetching = true;
+  const btns = [$('latest'), $('latest-hint')];
+  btns.forEach(b => b.classList.add('busy'));
+  const label = tag === 'latest' ? 'the latest CrossPoint release' : `CrossPoint ${tag}`;
+  toast(`Looking up ${label}…`);
+  try {
+    if (!ready) await new Promise(res => { readyWaiters.push(res); });
+    const [mirror, gh] = await Promise.allSettled([
+      tag === 'latest' ? mirroredRelease() : Promise.reject(new Error('not mirrored')),
+      githubRelease(tag),
+    ]);
+    const m = mirror.status === 'fulfilled' ? mirror.value : null;
+    const g = gh.status === 'fulfilled' ? gh.value : null;
+    let data = null, got = null, problem = null;
+    if (g && !(m && m.tag === g.tag)) {
+      // Newer than the mirror (or no mirror): download from GitHub directly.
+      toast(`Downloading ${g.name}…`);
+      try {
+        data = await getBin(g.url, { Accept: 'application/octet-stream' });
+        got = g;
+      } catch (err) {
+        problem = `could not download ${g.name} from GitHub (${err.message})`;
+      }
+    }
+    if (!data && m) {
+      toast(`Downloading ${m.name}…`);
+      data = await getBin(m.file);
+      got = m;
+    }
+    if (!data) {
+      throw new Error(problem || (gh.reason && gh.reason.message) || 'no release found');
+    }
+    if (problem) log(`[emulator] ${problem}; using the mirrored ${got.tag} instead\n`);
+    log(`[emulator] loading ${got.name} (CrossPoint ${got.tag}, ${fmtSize(data.byteLength)})\n`);
+    $('latest-info').textContent = `CrossPoint ${got.tag}`;
+    worker.postMessage({ type: 'load', data }, [data]);
+  } catch (err) {
+    toast(`Could not load ${label}: ${err.message}`, true);
+    log(`[emulator] could not load ${label}: ${err.message}\n` +
+      `[emulator] download it from https://github.com/${REPO}/releases and drop the -x4c.bin here\n`);
+  } finally {
+    fetching = false;
+    btns.forEach(b => b.classList.remove('busy'));
+  }
+}
+
+for (const id of ['latest', 'latest-hint']) {
+  $(id).onclick = (e) => {
+    e.preventDefault();
+    // Keep the address shareable: ?firmware=latest boots the latest release.
+    const u = new URL(location.href);
+    u.searchParams.set('firmware', 'latest');
+    history.replaceState(null, '', u);
+    loadRelease('latest');
+  };
+}
+
+// ?firmware=latest or ?firmware=<tag> (e.g. v2.1.0) loads a release on open.
+{
+  const want = new URLSearchParams(location.search).get('firmware');
+  if (want) loadRelease(want);
+}
 
 // ---- buttons -----------------------------------------------------------------
 

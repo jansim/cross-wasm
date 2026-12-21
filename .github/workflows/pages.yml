@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Redeploy daily so the mirrored CrossPoint release stays current.
+  schedule:
+    - cron: '17 4 * * *'
 
 permissions:
   contents: read
@@ -31,6 +34,25 @@ jobs:
 
       - name: Build wasm
         run: ./build-web.sh
+
+      # Serve the latest CrossPoint X4 Classic build next to the page, so
+      # "Latest release" works even where the browser cannot download
+      # GitHub release assets cross-origin.
+      - name: Mirror latest CrossPoint release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=crosspoint-reader/crosspoint-reader
+          rel=$(gh api "repos/$repo/releases/latest")
+          tag=$(jq -r .tag_name <<<"$rel")
+          name=$(jq -r '[.assets[].name | select(test("^crosspoint-.*-x4c\\.bin$"))][0] // empty' <<<"$rel")
+          test -n "$name"
+          mkdir -p web/firmware
+          gh release download "$tag" --repo "$repo" --pattern "$name" --dir web/firmware
+          jq -n --arg tag "$tag" --arg name "$name" '{tag: $tag, name: $name}' > web/firmware/latest.json
+          cat web/firmware/latest.json
 
       - uses: actions/configure-pages@v5
 
