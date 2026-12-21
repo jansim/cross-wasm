@@ -24,7 +24,7 @@ pub struct Panel {
     partial: bool,
     win: (usize, usize, usize, usize), // x0,x1,y0,y1 inclusive
     psr0: u8,
-    busy_until: u64,
+    pub busy_until: u64,
     pub refreshes: u32,
     last_gpio: u64,
     pub log: Vec<String>,

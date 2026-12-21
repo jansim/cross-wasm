@@ -118,6 +118,9 @@ pub struct Cpu {
     pub pc: u32,
     pub sr: [u32; 256],
     pub ur_threadptr: u32,
+    /// PIE (coprocessor 3) state: Q registers and user registers 0..=18.
+    pub q: [[u8; 16]; 8],
+    pub ur_pie: [u32; 19],
     pub fcr: u32,
     pub fsr: u32,
     pub f: [f32; 16],
@@ -133,6 +136,8 @@ pub struct Cpu {
     /// Exclusive monitor-less S32C1I is fine; no state needed.
     pub trace_unknown: u32,
     pub last_exc: u32,
+    /// Recent general exceptions (cause, pc, excvaddr), for debugging.
+    pub exc_log: std::collections::VecDeque<(u32, u32, u32)>,
     pub halt_reason: Option<String>,
     /// Side info for the FP divide/sqrt instruction templates (see exec_fp0).
     pub fside: [FSide; 16],
@@ -153,6 +158,8 @@ impl Cpu {
             pc: 0x4000_0400,
             sr: [0; 256],
             ur_threadptr: 0,
+            q: [[0; 16]; 8],
+            ur_pie: [0; 19],
             fcr: 0,
             fsr: 0,
             f: [0.0; 16],
@@ -165,6 +172,7 @@ impl Cpu {
             insn_count: 0,
             trace_unknown: 0,
             last_exc: 0,
+            exc_log: Default::default(),
             halt_reason: None,
             fside: [FSide::None; 16],
         };
@@ -273,6 +281,10 @@ impl Cpu {
     /// Raise a general (level-1) exception at `pc`.
     pub fn exception(&mut self, pc: u32, cause: u32) {
         self.last_exc = cause;
+        if self.exc_log.len() >= 8 {
+            self.exc_log.pop_front();
+        }
+        self.exc_log.push_back((cause, pc, self.sr[EXCVADDR]));
         if self.sr[PS] & PS_EXCM != 0 {
             self.sr[DEPC] = pc;
             self.sr[EXCCAUSE] = cause;
@@ -406,6 +418,7 @@ impl Cpu {
             231 => self.ur_threadptr,
             232 => self.fcr,
             233 => self.fsr,
+            0..=18 => self.ur_pie[n as usize],
             _ => 0,
         }
     }
@@ -414,6 +427,7 @@ impl Cpu {
             231 => self.ur_threadptr = v,
             232 => self.fcr = v & 0xffff_f07f,
             233 => self.fsr = v & 0xffff_ff80,
+            0..=18 => self.ur_pie[n as usize] = v,
             _ => {}
         }
     }
@@ -442,6 +456,16 @@ impl Cpu {
     }
 
     fn unknown(&mut self, bus: &mut impl Bus, pc: u32, insn: u32) {
+        if insn & 0xf == 4 && crate::pie::decode(insn & 0xff_ffff).is_some() {
+            if self.sr[CPENABLE] & (1 << 3) == 0 {
+                self.exception(pc, CAUSE_COPROC0_DISABLED + 3);
+                return;
+            }
+            if crate::pie::exec(self, bus, insn & 0xff_ffff) {
+                self.seq(pc, 3);
+                return;
+            }
+        }
         if self.trace_unknown < 50 {
             self.trace_unknown += 1;
             bus.trace(self.id, &format!("illegal/unimplemented insn {:06x} at {:08x}", insn & 0xffffff, pc));
@@ -537,19 +561,19 @@ impl Cpu {
                         self.set_a(t, v);
                     }
                     0x1 => {
-                        let v = bus.read16(id, base.wrapping_add(imm8 << 1) & !1);
+                        let v = bus.read16(id, base.wrapping_add(imm8 << 1));
                         self.set_a(t, v);
                     }
                     0x2 => {
-                        let v = bus.read32(id, base.wrapping_add(imm8 << 2) & !3);
+                        let v = bus.read32(id, base.wrapping_add(imm8 << 2));
                         self.set_a(t, v);
                     }
                     0x4 => bus.write8(id, base.wrapping_add(imm8), self.a(t)),
-                    0x5 => bus.write16(id, base.wrapping_add(imm8 << 1) & !1, self.a(t)),
-                    0x6 => bus.write32(id, base.wrapping_add(imm8 << 2) & !3, self.a(t)),
+                    0x5 => bus.write16(id, base.wrapping_add(imm8 << 1), self.a(t)),
+                    0x6 => bus.write32(id, base.wrapping_add(imm8 << 2), self.a(t)),
                     0x7 => { /* cache ops: no-op */ }
                     0x9 => {
-                        let v = bus.read16(id, base.wrapping_add(imm8 << 1) & !1);
+                        let v = bus.read16(id, base.wrapping_add(imm8 << 1));
                         self.set_a(t, sext(v, 16));
                     }
                     0xa => {
@@ -587,21 +611,27 @@ impl Cpu {
                 let base = self.a(s);
                 let addr = base.wrapping_add(imm8 << 2);
                 match r {
-                    0x0 => self.f[t as usize] = f32::from_bits(bus.read32(id, addr & !3)),
-                    0x4 => bus.write32(id, addr & !3, self.f[t as usize].to_bits()),
+                    0x0 => self.f[t as usize] = f32::from_bits(bus.read32(id, addr)),
+                    0x4 => bus.write32(id, addr, self.f[t as usize].to_bits()),
                     0x8 => {
-                        self.f[t as usize] = f32::from_bits(bus.read32(id, addr & !3));
+                        self.f[t as usize] = f32::from_bits(bus.read32(id, addr));
                         self.set_a(s, addr);
                     }
                     0xc => {
-                        bus.write32(id, addr & !3, self.f[t as usize].to_bits());
+                        bus.write32(id, addr, self.f[t as usize].to_bits());
                         self.set_a(s, addr);
                     }
                     _ => return self.unknown(bus, pc, insn),
                 }
                 self.seq(pc, 3);
             }
-            0x4 => self.exec_mac16(bus, pc, insn),
+            0x4 => {
+                if crate::pie::decode(insn).is_some() {
+                    self.unknown(bus, pc, insn)
+                } else {
+                    self.exec_mac16(bus, pc, insn)
+                }
+            }
             0x5 => {
                 // CALLN
                 let n = (insn >> 4) & 3;
@@ -647,14 +677,14 @@ impl Cpu {
             0x8 => {
                 // L32I.N
                 let addr = self.a(s).wrapping_add(r << 2);
-                let v = bus.read32(id, addr & !3);
+                let v = bus.read32(id, addr);
                 self.set_a(t, v);
                 self.seq(pc, 2);
             }
             0x9 => {
                 // S32I.N
                 let addr = self.a(s).wrapping_add(r << 2);
-                bus.write32(id, addr & !3, self.a(t));
+                bus.write32(id, addr, self.a(t));
                 self.seq(pc, 2);
             }
             0xa => {

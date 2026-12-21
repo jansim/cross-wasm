@@ -48,6 +48,9 @@ fn main() {
     let mut itrace = 0u64;
     let mut ctrace: Option<(usize, u64, u64)> = None;
     let mut sd_files: Vec<(String, String)> = vec![];
+    // button presses: (time in cycles, gpio, pressed)
+    let mut events: Vec<(u64, u32, bool)> = vec![];
+    let mut shots = String::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -57,6 +60,18 @@ fn main() {
             "--sample" => { sample = args[i + 1].parse().unwrap(); i += 1; }
             "--pgm" => { out_pgm = args[i + 1].clone(); i += 1; }
             "--unknown" => trace_unknown = true,
+            "--press" => {
+                // --press 3.0:down[,4.5:confirm...]
+                for ev in args[i + 1].split(',') {
+                    let (t, b) = ev.split_once(':').unwrap();
+                    let pin = match b { "up" => 0, "down" => 7, "power" => 3, "left" => 5, "right" => 2, "confirm" | "ok" => 8, "back" => 9, x => x.parse().unwrap() };
+                    let t = (t.parse::<f64>().unwrap() * 240e6) as u64;
+                    events.push((t, pin, true));
+                    events.push((t + 24_000_000, pin, false));
+                }
+                i += 1;
+            }
+            "--shots" => { shots = args[i + 1].clone(); i += 1; }
             "--sd" => { let a = &args[i + 1]; let (h, c) = a.split_once('=').unwrap_or((a, a.rsplit('/').next().unwrap())); sd_files.push((h.to_string(), c.to_string())); i += 1; }
             "--ctrace" => { let v: Vec<u64> = args[i + 1].split(':').map(|x| x.parse().unwrap()).collect(); ctrace = Some((v[0] as usize, v[1], v[2])); i += 1; }
             "--itrace" => { itrace = args[i + 1].parse().unwrap(); i += 1; }
@@ -80,8 +95,28 @@ fn main() {
         println!("{:08x} {:<10} {:<28} a0={:08x} a1={:08x} a2={:08x} a3={:08x} wb={} ws={:04x} ps={:05x}", pc, xtemu::disasm::mnemonic(insn), syms.name(pc), c.a(0), c.a(1), c.a(2), c.a(3), c.sr[72], c.sr[73], c.sr[230]);
         c.run(&mut m.sys, 1);
     }
-    if let Some((core, start, count)) = ctrace {
-        m.run(start);
+    let total = (secs * 240e6) as u64;
+    let step = if sample > 0.0 { (sample * 240e6) as u64 } else { 24_000_000 };
+    let t0 = std::time::Instant::now();
+    let mut done = 0u64;
+    let mut insns0 = 0u64;
+    events.sort();
+    let mut ev_i = 0;
+    let mut shot_n = 0;
+    while done < total {
+        while ev_i < events.len() && events[ev_i].0 <= done {
+            let (_, pin, pressed) = events[ev_i];
+            if pressed && !shots.is_empty() {
+                let path = format!("{}/shot{:02}.pgm", shots, shot_n);
+                shot_n += 1;
+                let mut f = std::fs::File::create(&path).unwrap();
+                write!(f, "P5\n800 480\n255\n").unwrap();
+                f.write_all(&m.sys.p.display.visible).unwrap();
+            }
+            m.set_gpio_input(pin, !pressed);
+            ev_i += 1;
+        }
+    if let Some((core, start, count)) = ctrace { if done >= start {
         let mut last = String::new();
         let all = std::env::var("XT_ALL").is_ok();
         for k in 0..count {
@@ -100,14 +135,10 @@ fn main() {
             if k % 400 == 399 { m.sys.p.cycles += 400; m.sys.p.tick(); m.sync_irqs(); }
         }
         return;
-    }
-    let total = (secs * 240e6) as u64;
-    let step = if sample > 0.0 { (sample * 240e6) as u64 } else { 24_000_000 };
-    let t0 = std::time::Instant::now();
-    let mut done = 0u64;
-    let mut insns0 = 0u64;
-    while done < total {
-        let n = m.run(step.min(total - done));
+    } }
+        let mut lim = if ev_i < events.len() { events[ev_i].0 - done } else { u64::MAX };
+        if let Some((_, start, _)) = ctrace { if start > done { lim = lim.min(start - done); } }
+        let n = m.run(step.min(total - done).min(lim.max(1)));
         done += n;
         let con = m.take_console();
         if !con.is_empty() { std::io::stdout().write_all(&con).unwrap(); }
@@ -132,6 +163,15 @@ fn main() {
     for c in &m.cpus { eprintln!("core{} pc={} exccause={} epc1={} inten={:08x} lvl={:08x} latched={:08x} ps={:x}", c.id, syms.name(c.pc), c.sr[232], syms.name(c.sr[177]), c.sr[228], c.int_level, c.int_latched, c.sr[230]); }
     for core in 0..2u32 { let b = 0x600C_2000 + core*0x800; let v: Vec<String> = (0..99u32).filter_map(|s| { let m = m.sys.p.get(b+4*s)&0x1f; if m != 0 && m!=16 { Some(format!("{}->{}", s, m)) } else { None } }).collect(); eprintln!("map core{}: {}", core, v.join(" ")); }
     eprintln!("systimer conf={:x} ena={:x} raw={:x} t={:?} cnt0={} cnt1={}", m.sys.p.get(0x6002_3000), m.sys.p.get(0x6002_3064), m.sys.p.st_int_raw, m.sys.p.st_t, m.sys.p.st_count(0), m.sys.p.st_count(1));
+    eprintln!("display busy_until={} now={} cmds={} refreshes={} gpio18cfg={:08x} gpio_status={:x} gpio_en={:x}", m.sys.p.display.busy_until, m.sys.p.cycles, m.sys.p.display.cmd_count, m.sys.p.display.refreshes, m.sys.p.get(0x6000_4074 + 4*18), m.sys.p.gpio_status, m.sys.p.get(0x6000_4020));
+    for (i, (pc, a0s)) in m.restart_snapshot.iter().enumerate() {
+        eprintln!("restart snapshot core{} pc={}", i, syms.name(*pc));
+        let mut it = a0s.iter();
+        while let Some(&a) = it.next() {
+            if a >> 16 == 0xEEEE { let pc = *it.next().unwrap(); let va = *it.next().unwrap(); eprintln!("   exception cause={} pc={} excvaddr={:08x}", a & 0xffff, syms.name(pc), va); }
+            else if a >> 30 != 0 { eprintln!("   {}", syms.name((a & 0x3fff_ffff) | 0x4000_0000)); }
+        }
+    }
     eprintln!("from_cpu: {:x} {:x} {:x} {:x}", m.sys.p.get(0x600C_0030), m.sys.p.get(0x600C_0034), m.sys.p.get(0x600C_0038), m.sys.p.get(0x600C_003C));
     if !out_pgm.is_empty() {
         let mut f = std::fs::File::create(&out_pgm).unwrap();

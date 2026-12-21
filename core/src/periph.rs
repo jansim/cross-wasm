@@ -163,11 +163,11 @@ impl Periph {
 
     pub fn gpio_in(&self) -> u64 {
         let mut v = (self.gpio_out & self.gpio_en) | (self.gpio_ext & !self.gpio_en);
-        // display BUSY on GPIO18
+        // display BUSY_N on GPIO18 (UC8279: low while busy)
         if self.display.busy(self.cycles) {
-            v |= 1 << 18;
-        } else {
             v &= !(1 << 18);
+        } else {
+            v |= 1 << 18;
         }
         v
     }
@@ -639,6 +639,9 @@ pub fn write(sys: &mut Sys, core: usize, a: u32, v: u32) {
                         p.restart_req = Some(3);
                     } else if v & (1 << 4) != 0 {
                         p.restart_req = Some(12);
+                    }
+                    if p.restart_req.is_some() {
+                        p.trace.push(format!("software reset requested by core{} pc {:08x} t={}", core, p.cur_pc[core], p.cycles));
                     }
                     p.set(a, v & !((1 << 31) | (1 << 4) | (1 << 5)));
                 }

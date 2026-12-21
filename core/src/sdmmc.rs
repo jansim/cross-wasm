@@ -259,6 +259,7 @@ fn command(sys: &mut Sys, cmd: u32) {
             data = Data::Read(s);
         }
         (false, 17) | (false, 18) => {
+            if std::env::var("XT_SD").is_ok() { eprintln!("[sd] read lba={} bytes={}", arg, bytcnt); }
             resp = r1(sd);
             let n = (bytcnt as usize).max(SECTOR) / SECTOR;
             let mut buf = vec![0u8; n * SECTOR];
@@ -271,6 +272,7 @@ fn command(sys: &mut Sys, cmd: u32) {
             data = Data::Read(buf);
         }
         (false, 24) | (false, 25) => {
+            if std::env::var("XT_SD").is_ok() { eprintln!("[sd] write lba={} bytes={}", arg, bytcnt); }
             resp = r1(sd);
             data = Data::Write(arg);
         }
@@ -339,6 +341,7 @@ fn dma(sys: &mut Sys, src: Option<&[u8]>, len: usize) -> Option<Vec<u8>> {
         let buf = sys.read32(0, desc + 8);
         let next = sys.read32(0, desc + 12);
         let size = (d1 & 0x1fff) as usize;
+        if std::env::var("XT_SD").is_ok() { eprintln!("[sd] desc {:08x} d0={:08x} size={} buf={:08x} next={:08x}", desc, d0, size, buf, next); }
         let n = size.min(len - pos);
         match src {
             Some(s) => {

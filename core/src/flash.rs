@@ -88,6 +88,26 @@ fn user_command(sys: &mut Sys) {
     let mosi_len = if user & (1 << 27) != 0 { ((sys.p.get(B + 0x24) & 0x3ff) + 1 + 7) / 8 } else { 0 } as usize;
     let miso_len = if user & (1 << 28) != 0 { ((sys.p.get(B + 0x28) & 0x3ff) + 1 + 7) / 8 } else { 0 } as usize;
     let mut out: Vec<u8> = Vec::new();
+    if sys.p.get(B + 0x34) & 1 != 0 {
+        // CS0 disabled: the command goes to the octal PSRAM on CS1
+        if cmd == 0x4040 {
+            // mode register read: MR1 vendor = AP Memory, MR2 density = 64 Mbit
+            let mr = |a: u32| -> u8 {
+                match a {
+                    0 => 0x09,
+                    1 => 0x0D,
+                    2 => 0x93,
+                    4 => 0x00,
+                    8 => 0x08,
+                    _ => 0,
+                }
+            };
+            out = (0..miso_len as u32).map(|i| mr(addr + i)).collect();
+            out.resize(miso_len, 0);
+            set_wbuf(sys, &out);
+        }
+        return;
+    }
     match cmd & 0xff {
         0x9F => out = vec![(JEDEC & 0xff) as u8, (JEDEC >> 8) as u8, (JEDEC >> 16) as u8],
         0x05 => out = vec![status(sys) as u8],

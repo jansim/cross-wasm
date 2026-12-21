@@ -16,6 +16,8 @@ pub struct Machine {
     pub sleeping: bool,
     pub restarts: u32,
     pub idle_cycles: u64,
+    /// Register-window return addresses of both cores at the last restart (debugging).
+    pub restart_snapshot: Vec<(u32, Vec<u32>)>,
 }
 
 impl Machine {
@@ -31,6 +33,7 @@ impl Machine {
             sleeping: false,
             restarts: 0,
             idle_cycles: 0,
+            restart_snapshot: vec![],
         })
     }
 
@@ -53,6 +56,7 @@ impl Machine {
         loader::load_rom(&mut sys, &self.rom_blob)?;
         // carry over persistent peripheral state
         let mut old_p = old_p;
+        sys.p.trace = std::mem::take(&mut old_p.trace);
         sys.p.sd.disk = old_p.sd.disk.take();
         sys.p.i2c.rtc_base = old_p.i2c.rtc_base;
         sys.p.display.visible = old_p.display.visible;
@@ -174,6 +178,21 @@ impl Machine {
                 }
             }
             if let Some(reason) = self.sys.p.restart_req.take() {
+                self.restart_snapshot = self
+                    .cpus
+                    .iter()
+                    .map(|c| {
+                        let wb = c.sr[72] as usize;
+                        let a0s = (0..16).map(|k| c.phys[((wb + 16 - k) % 16) * 4] | 0).collect();
+                        let mut a0s: Vec<u32> = a0s;
+                        for e in &c.exc_log {
+                            a0s.push(0xEEEE_0000 | e.0);
+                            a0s.push(e.1);
+                            a0s.push(e.2);
+                        }
+                        (c.pc, a0s)
+                    })
+                    .collect();
                 self.restarts += 1;
                 if let Err(e) = self.reset(reason) {
                     self.halted = Some(e);
@@ -184,6 +203,8 @@ impl Machine {
             if self.sys.p.sleep_req {
                 self.sys.p.sleep_req = false;
                 self.sleeping = true;
+                let pcs = format!("sleep requested: core0 pc {:08x} core1 pc {:08x}", self.cpus[0].pc, self.cpus[1].pc);
+                self.sys.p.trace.push(pcs);
                 continue;
             }
             if all_idle {
