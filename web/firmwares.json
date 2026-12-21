@@ -2,6 +2,15 @@
   "comment": "Firmwares whose latest release the Pages deployment mirrors into firmware/<id>/ (see .github/workflows/pages.yml) and the start screen offers. asset is a jq regex for the release file; the first match wins.",
   "firmwares": [
     {
+      "id": "crosspoint-x4pro",
+      "name": "CrossPoint",
+      "repo": "crosspoint-reader/crosspoint-reader",
+      "asset": [
+        "^crosspoint-.*-x4pro\\.bin$"
+      ],
+      "board": "X4 Pro"
+    },
+    {
       "id": "crosspoint",
       "name": "CrossPoint",
       "repo": "crosspoint-reader/crosspoint-reader",
@@ -10,11 +19,11 @@
       ]
     },
     {
-      "id": "crosspoint-x4pro",
-      "name": "CrossPoint",
-      "repo": "crosspoint-reader/crosspoint-reader",
+      "id": "crossink-x4pro",
+      "name": "CrossInk",
+      "repo": "uxjulia/CrossInk",
       "asset": [
-        "^crosspoint-.*-x4pro\\.bin$"
+        "^firmware-x4-pro-v.*\\.bin$"
       ],
       "board": "X4 Pro"
     },
@@ -25,6 +34,16 @@
       "asset": [
         "^firmware-x4-classic-v.*\\.bin$"
       ]
+    },
+    {
+      "id": "witchhunt-x4pro",
+      "name": "Witchhunt",
+      "repo": "jpirnay/witchhunt-reader",
+      "asset": [
+        "^firmware-x4pro\\.bin$",
+        "^full-install-x4pro\\.bin$"
+      ],
+      "board": "X4 Pro"
     },
     {
       "id": "witchhunt",

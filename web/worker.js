@@ -24,6 +24,16 @@ const POWER_PIN = 3;
 const POWER_ON_HOLD = 2.5 * HZ;
 const STOCK_MARKER = '/sdcard/XTData/';
 let autoPower = false;
+// The emulated device always has a USB host attached (for the serial console).
+// Some firmware (CrossInk on the X4 Pro) takes a power-on with USB attached for
+// a charger being plugged in and goes straight back to deep sleep, as the
+// real device would; one then presses Power to switch it on. The worker does
+// that once for the user if the firmware sleeps soon after power-on, before
+// any input.
+const WAKE_WINDOW = 3 * HZ;
+const WAKE_HOLD = 1.5 * HZ;
+let bootAt = 0;           // emulated cycles at the last power-on
+let wakeTried = false;    // the one automatic wake press is used up
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -39,7 +49,8 @@ function bufText(n = x.xt_buf_len()) { return dec.decode(buf(n)); }
 
 async function init() {
   const [wasm, rom] = await Promise.all([
-    fetch('xtemu.wasm').then(r => { if (!r.ok) throw new Error('xtemu.wasm: ' + r.status); return r.arrayBuffer(); }),
+    // revalidated so the wasm always matches this worker after a deploy
+    fetch('xtemu.wasm', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('xtemu.wasm: ' + r.status); return r.arrayBuffer(); }),
     fetch('esp32s3_rom.bin').then(r => { if (!r.ok) throw new Error('esp32s3_rom.bin: ' + r.status); return r.arrayBuffer(); }),
   ]);
   const { instance } = await WebAssembly.instantiate(wasm, {});
@@ -99,6 +110,7 @@ function contains(bytes, text) {
 // Hold Power from now on for POWER_ON_HOLD (stock firmware only).
 function powerOn() {
   pending = []; lastEventAt = 0; powerHeldUntil = 0;
+  bootAt = nowCycles(); wakeTried = false;
   if (!autoPower) return;
   const now = nowCycles();
   pending.push({ apply: () => x.xt_button(POWER_PIN, 1), at: now },
@@ -123,7 +135,7 @@ async function load(fw, board) {
     const built = x.xt_detect(p, n);
     x.xt_free(p, n);
     if (board !== 'auto' && built !== 255 && built !== board) {
-      postMessage({ type: 'error', text: `This firmware is built for the ${BOARDS[built]}, not the ${BOARDS[board]}. Set Device to ${BOARDS[built]} or Auto to run it.` });
+      postMessage({ type: 'error', text: `This firmware is built for the ${BOARDS[built]}, not the ${BOARDS[board]}. Set Device to ${BOARDS[built]} to run it.` });
       return;
     }
   }
@@ -188,6 +200,7 @@ let powerHeldUntil = 0;   // a wake press is held at least until then
 // Queue an input change; `pin`/`down` name a button, for the stock firmware's
 // Power handling.
 function queue(apply, gap = MIN_GAP, pin = -1, down = false) {
+  wakeTried = true;   // the user is driving it
   let at = Math.max(nowCycles(), lastEventAt + gap);
   if (autoPower && pin === POWER_PIN) {
     // Waking the stock firmware also needs Power held for about 2 s, so a
@@ -237,6 +250,15 @@ function tick() {
       }
       debt = 0;
     }
+    // asleep right after power-on: press Power once (see WAKE_WINDOW)
+    if (!autoPower && !wakeTried && x.xt_status() & 2 && nowCycles() - bootAt < WAKE_WINDOW) {
+      wakeTried = true;
+      const t = nowCycles();
+      pending.push({ apply: () => x.xt_button(POWER_PIN, 1), at: t },
+        { apply: () => x.xt_button(POWER_PIN, 0), at: t + WAKE_HOLD });
+      lastEventAt = t + WAKE_HOLD;
+      postMessage({ type: 'console', text: '[emulator] the firmware went to sleep right after power-on: holding Power for 1.5 s to switch it on\n' });
+    }
     sendFrame();
     sendConsole();
     if (x.xt_status() & 1) {
@@ -265,7 +287,9 @@ onmessage = (e) => {
   const m = e.data;
   if (!x) return;
   switch (m.type) {
-    case 'load': load(m.data, m.board); break;   // async: fetches the default card first
+    case 'load':   // async: fetches the default card first
+      load(m.data, m.board).catch(err => postMessage({ type: 'error', text: 'Could not load firmware: ' + err.message }));
+      break;
     case 'button':
       if (loaded) queue(() => x.xt_button(m.pin, m.down ? 1 : 0), MIN_GAP, m.pin, m.down);
       break;

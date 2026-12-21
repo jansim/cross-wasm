@@ -123,6 +123,8 @@ a.button { text-decoration: none; display: inline-block; }
 body.pro .classic-only, body:not(.pro) .pro-only { display: none; }
 body.pro #screen { cursor: pointer; touch-action: none; }
 
+.device-bar { display: flex; gap: 10px; align-items: center; }
+.device-bar select { font-weight: 600; }
 .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-height: 18px; }
 
