@@ -1,6 +1,7 @@
 pub mod bus;
 pub mod cpu;
 pub mod disasm;
+pub mod fat;
 pub mod display;
 pub mod flash;
 pub mod i2c;

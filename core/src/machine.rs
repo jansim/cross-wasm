@@ -52,7 +52,9 @@ impl Machine {
         }
         loader::load_rom(&mut sys, &self.rom_blob)?;
         // carry over persistent peripheral state
-        sys.p.sd = old_p.sd;
+        let mut old_p = old_p;
+        sys.p.sd.disk = old_p.sd.disk.take();
+        sys.p.i2c.rtc_base = old_p.i2c.rtc_base;
         sys.p.display.visible = old_p.display.visible;
         sys.p.display.frame = old_p.display.frame + 1;
         sys.p.gpio_ext = old_p.gpio_ext;
@@ -224,6 +226,48 @@ impl Machine {
             self.sleeping = false;
             let _ = self.reset(5);
         }
+    }
+
+    /// Insert a freshly formatted, empty FAT32 card of `mib` MiB.
+    pub fn sd_format(&mut self, mib: u32) {
+        let mut d = crate::fat::Disk::new(mib * 2048);
+        crate::fat::mkfs(&mut d, "CROSSPOINT");
+        self.sys.p.sd.disk = Some(d);
+    }
+
+    /// Use a raw card image.
+    pub fn sd_image(&mut self, img: &[u8]) {
+        self.sys.p.sd.disk = Some(crate::fat::Disk::from_image(img));
+    }
+
+    pub fn sd_eject(&mut self) {
+        self.sys.p.sd.disk = None;
+    }
+
+    /// Copy a file onto the card (inserting a blank card if needed).
+    pub fn sd_write_file(&mut self, path: &str, data: &[u8]) -> Result<(), String> {
+        if self.sys.p.sd.disk.is_none() {
+            self.sd_format(2048);
+        }
+        let disk = self.sys.p.sd.disk.as_mut().unwrap();
+        let mut fat = crate::fat::Fat::open(disk).ok_or("card is not FAT32")?;
+        fat.write_file(disk, path, data)
+    }
+
+    pub fn sd_list(&self) -> Vec<(String, u32)> {
+        let Some(disk) = self.sys.p.sd.disk.as_ref() else { return vec![] };
+        crate::fat::Fat::open(disk).map(|f| f.list(disk)).unwrap_or_default()
+    }
+
+    pub fn sd_read_file(&self, path: &str) -> Option<Vec<u8>> {
+        let disk = self.sys.p.sd.disk.as_ref()?;
+        crate::fat::Fat::open(disk)?.read_file(disk, path)
+    }
+
+    /// Set the RTC to a Unix time (seconds).
+    pub fn set_time(&mut self, unix: i64) {
+        let now = (self.sys.p.cycles / crate::periph::CPU_HZ) as i64;
+        self.sys.p.i2c.rtc_base = unix - now;
     }
 
     pub fn take_console(&mut self) -> Vec<u8> {

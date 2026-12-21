@@ -245,7 +245,7 @@ impl Periph {
         // sdmmc
         self.src_level[SRC_SDIO_HOST] = self.sd.irq();
         // i2c
-        let ena = self.get(0x6001_3000 + 0x2C);
+        let ena = self.get(0x6001_3000 + 0x28);
         self.src_level[SRC_I2C0] = self.i2c.int_raw & ena != 0;
         // spi2
         let ena = self.get(0x6002_4034);

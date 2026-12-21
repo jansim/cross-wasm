@@ -47,6 +47,7 @@ fn main() {
     let mut trace_unknown = false;
     let mut itrace = 0u64;
     let mut ctrace: Option<(usize, u64, u64)> = None;
+    let mut sd_files: Vec<(String, String)> = vec![];
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -56,6 +57,7 @@ fn main() {
             "--sample" => { sample = args[i + 1].parse().unwrap(); i += 1; }
             "--pgm" => { out_pgm = args[i + 1].clone(); i += 1; }
             "--unknown" => trace_unknown = true,
+            "--sd" => { let a = &args[i + 1]; let (h, c) = a.split_once('=').unwrap_or((a, a.rsplit('/').next().unwrap())); sd_files.push((h.to_string(), c.to_string())); i += 1; }
             "--ctrace" => { let v: Vec<u64> = args[i + 1].split(':').map(|x| x.parse().unwrap()).collect(); ctrace = Some((v[0] as usize, v[1], v[2])); i += 1; }
             "--itrace" => { itrace = args[i + 1].parse().unwrap(); i += 1; }
             s => fw = s.to_string(),
@@ -68,6 +70,8 @@ fn main() {
     let mut m = Machine::new(&std::fs::read(&rom).unwrap()).unwrap();
     m.sys.p.log_unknown = trace_unknown;
     m.load_firmware(&std::fs::read(&fw).unwrap()).unwrap();
+    m.sd_format(2048);
+    for (h, c) in &sd_files { m.sd_write_file(c, &std::fs::read(h).unwrap()).unwrap(); }
     m.boot().unwrap();
     for _ in 0..itrace {
         let c = &mut m.cpus[0];
