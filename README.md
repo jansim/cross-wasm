@@ -57,8 +57,11 @@ checked in, so you can also serve `web/` without building anything.
   [xteink.com/pages/firmware](https://eu.xteink.com/pages/firmware) (not the X4 one: the X4 and
   X3 use an ESP32-C3). The start screen's firmware dropdown lists the current versions from
   Xteink's API; picking one turns **Load** into **Download**, since Xteink's CDN doesn't allow
-  other sites to fetch the file. Drop it in afterwards. On first start it opens a factory menu
-  over the language screen; Back closes it.
+  other sites to fetch the file. Drop it in afterwards. Its first-run setup (a factory menu
+  over the language screen, then Bluetooth pairing) ends on a QR code that never finishes: there
+  is no Bluetooth radio. While the setup is pending the page shows a **Skip setup** button above
+  the device: it marks the setup as done in the firmware's settings (NVS), in English unless a
+  language was picked, and restarts into the home screen.
 * **Switching on:** like the device, firmwares are switched on by holding Power, and some (the
   stock firmware, CrossInk) go back to sleep after a short press. The emulator holds Power for
   2.5 s for you after loading a firmware, after **Restart** and after the card changes, and a
@@ -112,6 +115,8 @@ cargo build --release
 page does; `home` is the X4 Pro Home key); `--tap t:x:y[:secs]` touches the X4 Pro screen at panel
 pixel (x, y) of the 800×480 panel; `--board x4c|x4pro` overrides the device detected from the firmware;
 `--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM;
+`--flash-out flash.bin` writes the 16 MB flash at the end (it can be run again as a firmware);
+`--skip-setup` marks the stock firmware's first-run setup as done before booting;
 `--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
 seconds; `--unknown` logs unhandled MMIO; `--itrace N`/`--ctrace core:cycle:count` trace
 instructions.
@@ -124,14 +129,16 @@ instructions.
 | ESP32-S3 PIE (SIMD) | The `ee.*` subset used by CrossPoint's JPEG/image code and by FreeRTOS coprocessor context switches (Q registers, QACC/ACCX/SAR_BYTE/UA_STATE). Encodings come from `tools/pie_encodings.py` |
 | Memory | Internal SRAM, RTC memory, flash and PSRAM through the cache MMU, 8 MB octal PSRAM (mode-register detection) |
 | Boot | Mask ROM from Espressif's ROM ELF, then the real 2nd-stage bootloader and app |
-| Peripherals | Interrupt matrix, systimer, timer groups, RTC_CNTL (reset, deep sleep, wake on GPIO), SPI0/1 flash commands (read/write/erase, so NVS works), SHA accelerator (SHA-1/2, register mode), GPIO, UART0, USB-serial-JTAG, RNG, I2C master command engine; other blocks read as plain registers |
+| Peripherals | Interrupt matrix, systimer, timer groups, RTC_CNTL (reset, deep sleep, wake on GPIO), SPI0/1 flash commands (read/write/erase, so NVS works; user commands as sent on the wire, address phase then data), SHA accelerator (SHA-1/2, register mode), GPIO, UART0, USB-serial-JTAG, RNG, I2C master command engine; other blocks read as plain registers |
 | Display | UltraChip UC81xx on GP-SPI2, CPU or GDMA transfers, VER (0x70) reads with panel ID 0x41 (UC8279), also through the bit-banged FLG/VER probe the X4 Pro firmware runs at boot: resolution/window commands, PSR scan directions, old/new RAM planes, partial refreshes, BUSY timing, and custom-LUT refreshes. For those, the uploaded waveform tables are run per pixel, so grayscale text anti-aliasing and four-tone image pages come out right |
 | SD card | DesignWare SDMMC host with IDMAC and an SDHC card model, backed by a sparse in-memory disk with a FAT32 formatter and file writer (`core/src/fat.rs`) |
 | I2C devices | PCF8563-style RTC (set from the host clock), CW2017 fuel gauge (87 %); X4 Classic: QMI8658 IMU ID; X4 Pro: GT911 touch controller (single touch and the Home key, INT on GPIO10, reset/address strap on GPIO4, power rail on GPIO2) |
 | Buttons | X4 Classic: Up GPIO0, Down GPIO7, Power GPIO3, Left GPIO5, Right GPIO2, Confirm GPIO8, Back GPIO9 (active low). X4 Pro: Up GPIO0, Down GPIO7, Power GPIO3 |
 | Board differences | X4 Classic panel: DC GPIO14, RST GPIO10, BUSY GPIO18; X4 Pro panel: DC GPIO18, RST GPIO14, BUSY GPIO6 (`core/src/board.rs`) |
 
-Not emulated: Wi-Fi/Bluetooth (the radio is absent, so file transfer over Wi-Fi does not work),
+Not emulated: Wi-Fi/Bluetooth (the radio is absent, so file transfer over Wi-Fi does not work;
+the PHY calibration and MAC start-up registers the stock firmware waits on read as done, so its
+radio start-up gets as far as waiting for the Bluetooth controller),
 USB mass storage, audio, the X4 Pro frontlight (its PWM is ignored), multi-touch,
 cycle-accurate timing.
 
@@ -148,6 +155,7 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   display.rs   e-paper controller + panel      sdmmc.rs   SD host + card
   sha.rs       SHA accelerator                 board.rs   X4 Classic / X4 Pro differences
   fat.rs       FAT32 disk                      i2c.rs     I2C bus + devices
+  nvs.rs       ESP-IDF NVS entries (setup skip)
   touch.rs     GT911 touch controller (X4 Pro)
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner

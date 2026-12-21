@@ -21,6 +21,8 @@ pub struct Machine {
     /// Host touch input (X4 Pro): contact in panel pixels, Home key.
     touch_point: Option<(u32, u32)>,
     home_key: bool,
+    /// The loaded firmware is the stock Xteink one, with its first-run setup.
+    stock_setup: bool,
 }
 
 impl Machine {
@@ -39,6 +41,7 @@ impl Machine {
             restart_snapshot: vec![],
             touch_point: None,
             home_key: false,
+            stock_setup: false,
         })
     }
 
@@ -72,7 +75,10 @@ impl Machine {
     }
 
     pub fn load_firmware(&mut self, file: &[u8]) -> Result<(), String> {
-        loader::install(&mut self.sys, file)
+        loader::install(&mut self.sys, file)?;
+        // the stock firmware's names for its setup screens
+        self.stock_setup = file.windows(9).any(|w| w == b"oobe_skip");
+        Ok(())
     }
 
     /// Reset everything except flash, the SD card and RTC slow memory, then boot.
@@ -106,6 +112,30 @@ impl Machine {
         self.halted = None;
         self.sleeping = false;
         self.boot()
+    }
+
+    /// The stock Xteink firmware is loaded and hasn't finished its first-run
+    /// setup.
+    pub fn setup_pending(&self) -> bool {
+        self.stock_setup
+            && crate::nvs::find_partition(&self.sys.flash)
+                .is_some_and(|(off, size)| crate::nvs::get_u8(&self.sys.flash[off..off + size], "fw", "oobe") != Some(1))
+    }
+
+    /// Mark the stock Xteink firmware's first-run setup (OOBE: the factory
+    /// menu, language and Bluetooth pairing screens) as done in its NVS, with
+    /// English as the language unless one was chosen. The Bluetooth step can't
+    /// finish here: there is no radio. Takes effect at the next boot. Returns
+    /// false if the flash has no NVS partition with room for the entries.
+    pub fn skip_setup(&mut self) -> bool {
+        let Some((off, size)) = crate::nvs::find_partition(&self.sys.flash) else { return false };
+        let part = &mut self.sys.flash[off..off + size];
+        if crate::nvs::get_u8(part, "fw", "lang").is_none() && !crate::nvs::set_u8(part, "fw", "lang", 1) {
+            return false;
+        }
+        let ok = crate::nvs::set_u8(part, "fw", "oobe", 1);
+        self.sys.p.flash_chip.dirty = true;
+        ok
     }
 
     pub fn boot(&mut self) -> Result<(), String> {

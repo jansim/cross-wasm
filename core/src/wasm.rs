@@ -108,6 +108,20 @@ pub extern "C" fn xt_reset() -> i32 {
     with(|m| m.reset(1).map(|_| 0).unwrap_or_else(err), -1)
 }
 
+/// 1 if the stock Xteink firmware is loaded and its first-run setup isn't done.
+#[no_mangle]
+pub extern "C" fn xt_setup_pending() -> u32 {
+    with(|m| m.setup_pending() as u32, 0)
+}
+
+/// Mark the stock Xteink firmware's first-run setup as done; it takes effect
+/// at the next restart. Returns 0, or -1 if the flash has no NVS partition
+/// with room.
+#[no_mangle]
+pub extern "C" fn xt_skip_setup() -> i32 {
+    with(|m| if m.skip_setup() { 0 } else { -1 }, -1)
+}
+
 /// Run up to `cycles` (240 MHz) emulated cycles. Returns cycles advanced.
 #[no_mangle]
 pub extern "C" fn xt_run(cycles: f64) -> f64 {

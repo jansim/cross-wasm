@@ -77,16 +77,37 @@ fn set_wbuf(sys: &mut Sys, data: &[u8]) {
     }
 }
 
+/// Commands that take a 4-byte address.
+fn four_byte_addr(cmd: u32) -> bool {
+    matches!(cmd, 0x12 | 0x13 | 0x0C | 0x3C | 0x6C | 0xBC | 0xEC | 0x21 | 0x5C | 0xDC | 0x34 | 0x3E)
+}
+
 fn user_command(sys: &mut Sys) {
     let user = sys.p.get(B + 0x18);
     let user1 = sys.p.get(B + 0x1C);
     let user2 = sys.p.get(B + 0x20);
     let cmd = if user & (1 << 31) != 0 { user2 & 0xffff } else { 0 };
-    let addr_bits = if user & (1 << 26) != 0 { (user1 >> 26) + 1 } else { 0 };
+    // USER: USR_COMMAND 31, USR_ADDR 30, USR_DUMMY 29, USR_MISO 28, USR_MOSI 27
+    let addr_bits = if user & (1 << 30) != 0 { (user1 >> 26) + 1 } else { 0 };
     let raw_addr = sys.p.get(B + 0x04);
-    let addr = if addr_bits >= 32 { raw_addr } else if addr_bits > 0 { raw_addr & ((1u32 << addr_bits) - 1) } else { 0 };
     let mosi_len = if user & (1 << 27) != 0 { ((sys.p.get(B + 0x24) & 0x3ff) + 1 + 7) / 8 } else { 0 } as usize;
     let miso_len = if user & (1 << 28) != 0 { ((sys.p.get(B + 0x28) & 0x3ff) + 1 + 7) / 8 } else { 0 } as usize;
+    // What the chip sees after the command byte: the address phase (its low
+    // addr_bits bits, most significant byte first), then the MOSI data. Drivers
+    // split a flash address between the two (the stock Xteink firmware sends a
+    // sector erase as a 16-bit address and one data byte), so the chip's
+    // address and data are taken from this stream rather than from the fields.
+    let mut wire: Vec<u8> = (0..addr_bits / 8).rev().map(|i| (raw_addr >> (8 * i)) as u8).collect();
+    wire.extend(wbuf_bytes(sys, mosi_len));
+    let alen = if four_byte_addr(cmd & 0xff) { 4 } else { 3 };
+    let field_addr = if addr_bits >= 32 { raw_addr } else { raw_addr & ((1u32 << addr_bits) - 1) };
+    let addr = if addr_bits % 8 != 0 {
+        field_addr
+    } else {
+        let mut b = wire.iter().copied().chain(std::iter::repeat(0)).take(alen);
+        (0..alen).fold(0u32, |a, _| (a << 8) | b.next().unwrap() as u32)
+    };
+    let data: Vec<u8> = wire.iter().skip(alen).copied().collect();
     let mut out: Vec<u8> = Vec::new();
     if sys.p.get(B + 0x34) & 1 != 0 {
         // CS0 disabled: the command goes to the octal PSRAM on CS1
@@ -102,7 +123,7 @@ fn user_command(sys: &mut Sys) {
                     _ => 0,
                 }
             };
-            out = (0..miso_len as u32).map(|i| mr(addr + i)).collect();
+            out = (0..miso_len as u32).map(|i| mr(field_addr + i)).collect();
             out.resize(miso_len, 0);
             set_wbuf(sys, &out);
         }
@@ -114,7 +135,7 @@ fn user_command(sys: &mut Sys) {
         0x35 => out = vec![sys.p.flash_chip.status2 as u8],
         0x15 => out = vec![0],
         0x01 | 0x31 => {
-            let d = wbuf_bytes(sys, mosi_len);
+            let d = wire;
             if cmd & 0xff == 0x31 && !d.is_empty() {
                 sys.p.flash_chip.status2 = d[0] as u32;
             } else if d.len() > 1 {
@@ -128,10 +149,7 @@ fn user_command(sys: &mut Sys) {
             let a = addr as usize;
             out = (0..miso_len).map(|i| sys.flash.get(a + i).copied().unwrap_or(0xff)).collect();
         }
-        0x02 | 0x12 | 0x32 | 0x38 => {
-            let d = wbuf_bytes(sys, mosi_len);
-            program(sys, addr, &d);
-        }
+        0x02 | 0x12 | 0x32 | 0x38 => program(sys, addr, &data),
         0x20 | 0x21 => erase(sys, addr, 0x1000),
         0x52 => erase(sys, addr, 0x8000),
         0xD8 | 0xDC => erase(sys, addr, 0x10000),
