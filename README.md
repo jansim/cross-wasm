@@ -33,6 +33,12 @@ checked in, so you can also serve `web/` without building anything.
 * **Speed:** runs paced to real time; 2×, 4× and "max" are available. Idle time (the firmware
   waiting for input or the panel) is skipped, so an idle device costs almost no CPU.
 
+### GitHub Pages
+
+`.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
+to `main`. Set the repository's Pages source to "GitHub Actions" once
+(Settings → Pages → Build and deployment).
+
 ### Command-line runner
 
 `cli/` is a native runner that is handy for debugging the emulator:
