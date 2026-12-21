@@ -28,7 +28,9 @@
             <p class="or">or</p>
             <p class="fw-row">
               <select id="fw-choice" title="Firmware to load">
-                <option value="crosspoint" selected>CrossPoint · latest release</option>
+                <optgroup label="Latest release" id="fw-releases">
+                  <option value="crosspoint" selected>CrossPoint · latest release</option>
+                </optgroup>
                 <optgroup label="Official Xteink (X4 Classic)" id="fw-official">
                   <option disabled>Loading versions…</option>
                 </optgroup>
@@ -36,6 +38,7 @@
               <a class="button primary" id="latest-hint" href="?firmware=latest">Load</a>
             </p>
             <p class="small" id="latest-info"></p>
+            <p class="small fw-note" id="fork-note" hidden></p>
             <p class="small fw-note" id="fw-note" hidden>Xteink's server doesn't let other sites load its firmware, so this downloads the file: drop it here afterwards. The emulator switches it on for you.</p>
           </div>
         </div>
@@ -48,7 +51,7 @@
       </div>
     </div>
     <div class="controls">
-      <a class="button" id="latest" href="?firmware=latest" title="Download and boot the latest CrossPoint release (X4 Classic build)">Latest release</a>
+      <a class="button" id="latest" href="?firmware=latest" title="Download and boot the latest release of CrossPoint (or of the fork that is running)">Latest release</a>
       <button id="reset" disabled>Restart</button>
       <button id="pause" disabled>Pause</button>
       <label>Speed
