@@ -15,6 +15,13 @@ let statT = 0, statInsns = 0, statEmu = 0;
 const MIN_GAP = 0.08 * HZ;
 let pending = [];         // {pin, down, at}
 let lastEventAt = 0;
+// The stock Xteink firmware only stays on if Power is held for about 2 s after
+// it is switched on (otherwise it goes straight back to deep sleep), so after
+// loading or restarting it the worker holds Power for the user.
+const POWER_PIN = 3;
+const POWER_ON_HOLD = 2.5 * HZ;
+const STOCK_MARKER = '/sdcard/XTData/';
+let autoPower = false;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -46,8 +53,37 @@ function localUnixTime() {
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
 }
 
+function contains(bytes, text) {
+  const t = enc.encode(text), first = t[0];
+  outer: for (let i = bytes.indexOf(first); i >= 0 && i <= bytes.length - t.length; i = bytes.indexOf(first, i + 1)) {
+    for (let j = 1; j < t.length; j++) if (bytes[i + j] !== t[j]) continue outer;
+    return true;
+  }
+  return false;
+}
+
+// Hold Power from now on for POWER_ON_HOLD (stock firmware only).
+function powerOn() {
+  pending = []; lastEventAt = 0; powerHeldUntil = 0;
+  if (!autoPower) return;
+  const now = nowCycles();
+  pending.push({ pin: POWER_PIN, down: true, at: now }, { pin: POWER_PIN, down: false, at: now + POWER_ON_HOLD });
+  lastEventAt = now + POWER_ON_HOLD;
+  postMessage({ type: 'console', text: '[emulator] holding Power for 2.5 s to switch the Xteink firmware on\n' });
+}
+
+// Power-cycle the device (keeps flash and the SD card).
+function restart() {
+  x.xt_reset();
+  x.xt_set_time(localUnixTime());
+  lastFrame = -1;
+  powerOn();
+}
+
 function load(fw) {
-  const [p, n] = put(new Uint8Array(fw));
+  const bytes = new Uint8Array(fw);
+  autoPower = contains(bytes, STOCK_MARKER);
+  const [p, n] = put(bytes);
   const r = x.xt_load(p, n, 2048);
   x.xt_free(p, n);
   if (r !== 0) {
@@ -56,7 +92,7 @@ function load(fw) {
   }
   x.xt_set_time(localUnixTime());
   loaded = true;
-  pending = []; lastEventAt = 0;
+  powerOn();
   lastFrame = -1;
   debt = 0;
   lastTick = performance.now();
@@ -91,8 +127,16 @@ function sendFiles() {
 
 function nowCycles() { return x.xt_time() * HZ; }
 
+let powerHeldUntil = 0;   // a wake press is held at least until then
+
 function queueButton(pin, down) {
-  const at = Math.max(nowCycles(), lastEventAt + MIN_GAP);
+  let at = Math.max(nowCycles(), lastEventAt + MIN_GAP);
+  if (autoPower && pin === POWER_PIN) {
+    // Waking the stock firmware also needs Power held for about 2 s, so a
+    // press while it is off (in deep sleep) is held that long.
+    if (down && x.xt_status() & 2) powerHeldUntil = at + POWER_ON_HOLD;
+    else if (!down) { at = Math.max(at, powerHeldUntil); powerHeldUntil = 0; }
+  }
   lastEventAt = at;
   pending.push({ pin, down, at });
 }
@@ -171,7 +215,7 @@ onmessage = (e) => {
       if (loaded) queueButton(m.pin, m.down);
       break;
     case 'reset':
-      if (loaded) { x.xt_reset(); x.xt_set_time(localUnixTime()); lastFrame = -1; }
+      if (loaded) restart();
       break;
     case 'pause': paused = m.value; break;
     case 'speed': speed = m.value; debt = 0; break;
@@ -187,9 +231,7 @@ onmessage = (e) => {
       }
       // The firmware caches FAT and directory sectors of the mounted card, so
       // changing the card under it is like swapping cards: restart the device.
-      x.xt_reset();
-      x.xt_set_time(localUnixTime());
-      lastFrame = -1;
+      restart();
       postMessage({ type: 'console', text: '[emulator] restarted so the firmware sees the new files\n' });
       sendFiles();
       break;
@@ -199,14 +241,13 @@ onmessage = (e) => {
       const [p, n] = put(new Uint8Array(m.data));
       x.xt_sd_image(p, n);
       x.xt_free(p, n);
-      x.xt_reset();
-      x.xt_set_time(localUnixTime());
+      restart();
       postMessage({ type: 'console', text: `[emulator] inserted SD card image (${m.data.byteLength} bytes) and restarted\n` });
       sendFiles();
       break;
     }
     case 'format':
-      if (loaded) { x.xt_sd_format(2048); x.xt_reset(); x.xt_set_time(localUnixTime()); sendFiles(); }
+      if (loaded) { x.xt_sd_format(2048); restart(); sendFiles(); }
       break;
     case 'list': sendFiles(); break;
     case 'download': {
