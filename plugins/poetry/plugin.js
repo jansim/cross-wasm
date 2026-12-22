@@ -111,7 +111,6 @@ CrossPoint.registerPlugin(async (container, api) => {
       <input id="poetry-book-title" data-id="book-title" placeholder="Poems">
       <div class="bar">
         <button class="action-btn" type="button" data-id="save">Save to the reader</button>
-        <button class="folder-action-btn" type="button" data-id="starter">Copy the starter book</button>
       </div>
       <p class="poetry-msg" data-id="status" role="status"></p>
       <div data-id="align" hidden>
@@ -131,7 +130,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     document.body.appendChild(s);
   });
   await load('cover.js', 'poetryCover');
-  const { buildEpub, typeset, tidy, fileName, stanzas } = await load('epub.js', 'PoetryEpub');
+  const { typeset, tidy, fileName, stanzas } = await load('epub.js', 'PoetryEpub');
   const { readEpub, unzip, MODES } = await load('import.js', 'PoetryImport');
   const { createLibrary } = await load('library.js', 'PoetryLibrary');
   const library = createLibrary({ typeset, unzip, tidy, writeFile: api.writeFile });
@@ -404,28 +403,18 @@ CrossPoint.registerPlugin(async (container, api) => {
 
   // ---- saving -----------------------------------------------------------------------
 
-  async function save(button, name, getBytes) {
-    button.disabled = true;
+  $('save').onclick = async () => {
+    const title = $('book-title').value.trim() || (book.length === 1 ? book[0].title : 'Poems'), name = fileName(title);
+    $('save').disabled = true;
     say('status', 'Saving…');
     try {
-      const bytes = await getBytes();
-      const { value } = await library.saveBook(name, bytes, () => confirm(`Replace /${FOLDER}/${name}? Its favorites are kept.`));
+      const { value } = await library.saveBook(name, typeset({ title, poems: book }).bytes, () => confirm(`Replace /${FOLDER}/${name}? Its favorites are kept.`));
       say('status', value ? `Saved /${FOLDER}/${name}` : 'Not saved.');
     } catch (e) {
       say('status', `Could not save: ${e.message}`, true);
     }
-    button.disabled = false;
-  }
-
-  $('save').onclick = () => {
-    const title = $('book-title').value.trim() || (book.length === 1 ? book[0].title : 'Poems');
-    save($('save'), fileName(title), () => buildEpub({ title, poems: book }));
+    $('save').disabled = false;
   };
-  $('starter').onclick = () => save($('starter'), 'Fifteen Poems.epub', async () => {
-    const r = await fetch(api.pluginFile('starter.epub'));
-    if (!r.ok) throw new Error(`starter.epub: HTTP ${r.status}`);
-    return r.arrayBuffer();
-  });
 
   // ---- settings of the reader ---------------------------------------------------------
 

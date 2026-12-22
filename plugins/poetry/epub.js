@@ -1,5 +1,4 @@
-// Sets poems as an EPUB for CrossPoint's reader. Used by plugin.js and by
-// tools/poetry/build-starter.js.
+// Sets poems as an EPUB for CrossPoint's reader.
 (function (root) {
   'use strict';
 
@@ -129,8 +128,9 @@ ${body}</body>
   // {title, poems: [{title, author, lines}]} to {bytes, docs}: an EPUB 3 (with an
   // NCX) and its spine, as [{file, size, poem}] where poem is an
   // index of poems. lines is an array of lines or one string.
-  function typeset({ title, poems, end = '', modified = new Date() }) {
+  function typeset({ title, poems, end = '' }) {
     if (!poems.length) throw new Error('no poems');
+    const now = new Date();
     const name = tidy(title) || 'Poems';
     const poets = [...new Set(poems.map(p => tidy(p.author)).filter(Boolean))];
     const creator = poets.length === 1 ? poets[0] : 'Various poets';
@@ -153,7 +153,7 @@ ${body}</body>
 <dc:title>${x(name)}</dc:title>
 <dc:creator>${x(creator)}</dc:creator>
 <dc:language>en</dc:language>
-<meta property="dcterms:modified">${modified.toISOString().slice(0, 19)}Z</meta>
+<meta property="dcterms:modified">${now.toISOString().slice(0, 19)}Z</meta>
 <meta name="cover" content="cover"/>
 </metadata>
 <manifest>
@@ -186,13 +186,12 @@ ${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>
       ['OEBPS/nav.xhtml', nav],
       ['OEBPS/toc.ncx', ncx],
       ['OEBPS/style.css', CSS],
-      ['OEBPS/cover.png', root.poetryCover({ title: name, author, seed: hash, date: modified }, crc32)],
+      ['OEBPS/cover.png', root.poetryCover({ title: name, author, seed: hash, date: now }, crc32)],
       ...files,
     ]);
     const size = (text) => new TextEncoder().encode(text).length;
     return { bytes, docs: docs.map((d, i) => ({ file: d.file, size: size(files[i][1]), poem: d.poem })) };
   }
-  const buildEpub = (book) => typeset(book).bytes;
 
   // A file name FAT and the reader accept, within its 100-byte limit.
   function fileName(title) {
@@ -201,5 +200,5 @@ ${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>
     return (s.replace(/[. ]+$/, '') || 'Poems') + '.epub';
   }
 
-  root.PoetryEpub = { typeset, buildEpub, tidy, stanzas, fileName };
+  root.PoetryEpub = { typeset, tidy, stanzas, fileName };
 })(self);

@@ -2,9 +2,6 @@ Poetry
 
 Reads poems as verse: every line break, indent and stanza is kept, a line too long for the screen continues further in, and each poem starts on its own page.
 
-START HERE
-"starter.epub" in this plugin's folder holds fifteen well-known poems. Open it from Browse Files > plugins > poetry. No Wi-Fi needed.
-
 RANDOM POEMS AND FAVORITES
 1. Open File Transfer on the reader, go to its address in a browser, and find Poetry on the Plugins page.
 2. Press Refresh. It puts 30 random poems on the reader as "Random Poems" in the Poetry folder, to read offline. None is longer than 250 lines; you can choose a lower limit.

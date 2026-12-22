@@ -145,8 +145,6 @@ sandbox keeps the page from measuring the book's layout. See its [README](plugin
 * `cover.js` draws the cover and `epub.js` sets the poems; it explains how the markup suits CrossPoint's layout.
 * `import.js` takes poems out of an EPUB by laying it out in the browser and measuring where the lines are.
 * `library.js` keeps the random poems and the favorites, which it reads from the bookmarks made on the reader.
-* `starter.epub` holds fifteen poems. After changing the typesetting or `tools/poetry/starter.json`, run
-  `node tools/poetry/build-starter.js` (needs Playwright).
 
 ### GitHub Pages
 
@@ -219,7 +217,7 @@ cli/       native runner
 web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm;
            web UI and plugins' web pages (web-frame.html, plugin-frame.*, device-*.js, device/)
 plugins/   poetry/ (a CrossPoint plugin)
-tools/     mkrom.py (packs the ROM ELF), pie_encodings.py, poetry/ (builds the plugin's starter book)
+tools/     mkrom.py (packs the ROM ELF), pie_encodings.py
 ```
 
 ## ROM
