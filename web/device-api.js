@@ -1,22 +1,25 @@
-// The part of the CrossPoint firmware's web server that plugins' web pages
-// (plugin.js) use, working on the emulated SD card. Loaded into worker.js.
+// The CrossPoint firmware's web server, as far as its own pages (device-pages.js)
+// and plugins' (plugin.js) use it, working on the emulated SD card. Loaded into worker.js.
 // Requests come over a MessagePort from the sandboxed page (plugin-frame.js),
 // which itself does the outbound ones (/api/relay, /api/fetch). See the
 // firmware's docs/webserver-endpoints.md.
 'use strict';
 
 let hosted = null;                 // {port, changed}: the open page; the device is paused meanwhile
-const pageStorage = new Map();     // plugin name -> its page's localStorage, until this page is closed
+let pageStorage = {};              // the device's localStorage in the browser, until this page is closed
 const deviceSecret = crypto.getRandomValues(new Uint8Array(32));
 
-function hostPlugin(name, port) {
+// name: the plugin whose page it is, or none for the device's own web UI. Going
+// from one page to the next keeps the device paused.
+function hostPage(name, port) {
+  const changed = !!hosted && hosted.changed;
   if (hosted) hosted.port.close();
-  const page = hosted = { port, changed: false };
+  const page = hosted = { port, changed };
   port.onmessage = async ({ data: m }) => {
-    if (m.storage) { pageStorage.set(name, m.storage); return; }
+    if (m.storage) { pageStorage = m.storage; return; }
     if (m.blocked) {
       postMessage({ type: 'pluginblocked', host: m.blocked });
-      postMessage({ type: 'console', text: `[plugin ${name}] a web page can't request ${m.blocked} (no CORS headers, or no connection)\n` });
+      postMessage({ type: 'console', text: `[${name ? 'plugin ' + name : 'web UI'}] a web page can't request ${m.blocked} (no CORS headers, or no connection)\n` });
       return;
     }
     let r;
@@ -24,11 +27,12 @@ function hostPlugin(name, port) {
     catch (err) { r = reply(500, err.message); }
     port.postMessage({ id: m.id, ...r });
   };
-  port.postMessage({ storage: pageStorage.get(name) || {} });
+  const settings = readJson(settingsFile);
+  port.postMessage({ storage: pageStorage, plugins: !!(settings && settings.pluginsEnabled) });
 }
 
 // Close the page; true when it changed the card.
-function unhostPlugin() {
+function unhostPage() {
   if (!hosted) return false;
   const { port, changed } = hosted;
   port.close();
@@ -79,6 +83,34 @@ function makeDir(path) {
   return r === 0;
 }
 
+// ---- fonts -----------------------------------------------------------------------
+
+const FONT_ROOTS = ['/.fonts', '/fonts'];     // where the firmware looks; new families go to the first
+const isFontFamily = (name) => /^[A-Za-z0-9_-]+$/.test(name);
+
+// Installed families: {name, sizes, files}. Size 0 is a scalable font.
+function fontFamilies() {
+  const found = new Map();
+  for (const root of FONT_ROOTS) {
+    for (const dir of listDir(root) || []) {
+      if (!dir.isDirectory || dir.name.startsWith('.') || found.has(dir.name)) continue;
+      const all = (listDir(`${root}/${dir.name}`) || []).filter(f => !f.isDirectory);
+      const sized = all.filter(f => /._\d+\.cpfont$/.test(f.name)), scalable = all.filter(f => /.\.(ttf|otf|ttc)$/i.test(f.name));
+      const files = sized.length ? sized : scalable;
+      if (!files.length) continue;
+      const sizes = sized.length ? [...new Set(sized.map(f => +/(\d+)\.cpfont$/.exec(f.name)[1]))].sort((a, b) => a - b) : [0];
+      found.set(dir.name, { name: dir.name, sizes, files: files.map(({ name, size }) => ({ name, size })) });
+    }
+  }
+  return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+function isFont(name, data) {
+  const magic = dec.decode(data.subarray(0, 8));
+  if (/^[\w-]+\.cpfont$/i.test(name)) return magic === 'CPFONT\0\0';
+  return /^[\w-]+\.(ttf|otf)$/i.test(name) && /^(\0\x01\0\0|OTTO|true)/.test(magic);
+}
+
 // ---- requests ----------------------------------------------------------------------
 
 const reply = (status, body = '', type = 'text/plain') => ({ status, body, type });
@@ -86,14 +118,17 @@ const json = (value, status = 200) => reply(status, JSON.stringify(value), 'appl
 const b64 = (bytes) => btoa(Array.from(new Uint8Array(bytes), c => String.fromCharCode(c)).join(''));
 const unb64 = (text) => Uint8Array.from(atob(text || ''), c => c.charCodeAt(0));
 
-// m: {method, url, contentType, text | file: {name, data}}
+// m: {method, url, contentType, text | fields, file: {name, data}}
 async function deviceRequest(m, page) {
   const url = new URL(m.url, 'http://device');
   const args = new Map(url.searchParams);
   if (m.text && /^application\/x-www-form-urlencoded/i.test(m.contentType || '')) {
     for (const [k, v] of new URLSearchParams(m.text)) args.set(k, v);
   }
+  for (const [k, v] of Object.entries(m.fields || {})) args.set(k, v);
   const route = `${m.method} ${url.pathname}`;
+  const asset = m.method === 'GET' && webPage(url.pathname);
+  if (asset) return reply(200, asset.body, asset.type);
   const path = cardPath(args.get('path'));
   if (path === null) return reply(400, 'Invalid path');
   const body = () => { try { return JSON.parse(m.text) || {}; } catch { return {}; } };
@@ -107,7 +142,7 @@ async function deviceRequest(m, page) {
   switch (route) {
     case 'GET /api/status': {
       const status = {
-        version: pluginSupport ? pluginSupport.version : 'unknown', firmwareFamily: 'crosspoint', pluginApi: 1,
+        serial: 'Not found', version: pluginSupport ? pluginSupport.version : 'unknown', firmwareFamily: 'crosspoint', pluginApi: 1,
         pluginCapabilities: pluginSupport ? pluginSupport.capabilities.join(',') : '',
         ip: '127.0.0.1', mode: 'STA', rssi: -50, freeHeap: 200000, uptime: Math.floor(x.xt_time()),
         embeddedFonts: true, device: x.xt_board() === 1 ? 'xteink_x4_pro' : 'xteink_x4_classic',
@@ -122,7 +157,7 @@ async function deviceRequest(m, page) {
 
     // files
     case 'GET /api/files': {
-      const settings = readJson(SETTINGS_FILE);
+      const settings = readJson(settingsFile);
       const all = settings && settings.showHiddenFiles;
       return json((listDir(path) || [])
         .filter(f => !HIDDEN.includes(f.name) && (all || !f.name.startsWith('.')))
@@ -218,32 +253,52 @@ async function deviceRequest(m, page) {
     case 'GET /api/plugin-jobs/claim': return json({});   // nothing outside can queue jobs here
     case 'POST /api/crypto': return json(await cryptoOp(body()));
 
-    // settings: what the settings file holds. Values the device shows as a list
-    // position but stores otherwise are left out.
+    // fonts
+    case 'GET /api/fonts': return json({ maxFamilies: 64, vectorFonts: true, families: fontFamilies() });
+    case 'POST /api/fonts/upload': {
+      const family = args.get('family') || '', name = m.file ? m.file.name.replaceAll(' ', '_') : '';
+      if (!isFontFamily(family) || !m.file || !isFont(name, new Uint8Array(m.file.data))) return json({ error: 'Invalid font file' }, 400);
+      const root = FONT_ROOTS.find(r => kindOf(`${r}/${family}`)) || FONT_ROOTS.find(r => kindOf(r)) || FONT_ROOTS[0];
+      return write(`${root}/${family}/${name}`, m.file.data) ? json({ ok: true }) : json({ error: 'Failed to write to SD card' }, 500);
+    }
+    case 'POST /api/fonts/delete': {
+      const { family } = body();
+      if (typeof family !== 'string' || !isFontFamily(family)) return json({ error: 'Invalid request' }, 400);
+      for (const root of FONT_ROOTS) {
+        if (!kindOf(`${root}/${family}`)) continue;
+        if (!removePath(`${root}/${family}`)) return json({ error: 'Delete failed' }, 500);
+        page.changed = true;
+      }
+      const settings = readJson(settingsFile);
+      if (settings && settings.sdFontFamilyName === family) {
+        delete settings.sdFontFamilyName;
+        write(settingsFile, enc.encode(JSON.stringify(settings)));
+      }
+      return json({ ok: true });
+    }
+
+    // settings
     case 'GET /api/settings': {
       const keys = args.get('keys') && args.get('keys').split(',');
-      return json(Object.entries(readJson(SETTINGS_FILE) || {})
-        .filter(([k, v]) => isWebSetting(k, v) && (!keys || keys.includes(k)))
-        .map(([key, value]) => ({ key, name: key, type: typeof value === 'string' ? 'string' : 'value', value })));
+      return json(webSettings(readJson(settingsFile) || {}).filter(s => !keys || keys.includes(s.key)).map(({ set, ...s }) => s));
     }
     case 'POST /api/settings': {
-      const settings = readJson(SETTINGS_FILE);
+      const settings = readJson(settingsFile);
       if (!settings) return reply(500, 'No settings file on the card');
+      const changes = body();
       let n = 0;
-      for (const [k, v] of Object.entries(body())) {
-        if (!isWebSetting(k, settings[k]) || typeof v !== typeof settings[k]) continue;
-        settings[k] = v;
-        n++;
-      }
-      if (n && !write(SETTINGS_FILE, enc.encode(JSON.stringify(settings)))) return reply(500, 'Failed to save settings');
+      for (const s of webSettings(settings)) if (s.key in changes && s.set(settings, changes[s.key])) n++;
+      if (n && !write(settingsFile, enc.encode(JSON.stringify(settings)))) return reply(500, 'Failed to save settings');
       return reply(200, `Applied ${n} setting(s)`);
     }
+    // Their passwords are stored encoded with a key of the device, and it has no Wi-Fi to use them.
+    case 'GET /api/wifi':
+    case 'GET /api/opds': return json([]);
+    case 'POST /api/wifi':
+    case 'POST /api/opds': return reply(501, 'the emulated device has no Wi-Fi, so this can\'t be saved');
   }
   return reply(404, `${route} is not available in the emulator`);
 }
-
-const isWebSetting = (key, value) => (typeof value === 'number' || typeof value === 'string') &&
-  !/^(fontSize|fontFamily|dictionaryName|pluginsEnabled|language)$|_obf$/.test(key);
 
 async function cryptoOp({ op, len = 16, key, iv, data }) {
   const aes = (use) => crypto.subtle.importKey('raw', unb64(key), 'AES-CBC', false, use);

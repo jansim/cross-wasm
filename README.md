@@ -79,6 +79,23 @@ checked in, so you can also serve `web/` without building anything.
 * **Speed:** runs paced to real time; 2×, 4× and "max" are available. Idle time (the firmware
   waiting for input or the panel) is skipped, so an idle device costs almost no CPU.
 
+### Web UI
+
+**Web UI** under the device opens the pages it serves to a browser during **File Transfer**: File
+Manager, Settings, Fonts and, once plugins are on, Plugins. They are the running firmware's own, read from its
+image, so they match its version; CrossPoint, CrossInk and CrossPlay have them (Witchhunt and the stock
+firmware don't, in a form the page can use). The emulated device has no Wi-Fi, so its web server doesn't
+run: `web/device-api.js` answers the pages' requests from the emulated card instead. As with plugins' pages
+below, the device is paused until you close the page, and restarts if the card changed.
+What differs from a device:
+
+* Settings come from the settings file on the card, with the names and options of the CrossPoint version
+  noted in `web/device-settings.js`. For forks, whose options can differ, the page lists the stored values
+  under their names in the file. KOReader sync and the dictionary aren't listed.
+* Wi-Fi networks and OPDS servers can't be saved, and features only a fork has, such as CrossInk's
+  status bar editor, don't load.
+* No WebDAV, and nothing outside the page can reach the API.
+
 ### Plugins
 
 Open the **Plugins** panel under the SD card to browse CrossPoint's
@@ -99,10 +116,9 @@ What differs from a device:
 * `relay` and `fetchToSd` are requests from your browser, so services that don't allow other sites
   (CORS) can't be reached, and headers such as `Cookie` are not sent. The page names the services
   that didn't answer. Redirects are followed.
-* Missing: the RSA and PKCS#12 `crypto` operations, protected books' keys, font upload, the upload
-  WebSocket (plugins fall back to `/upload`), and the settings `fontSize`, `fontFamily`,
-  `dictionaryName` and `language`. Settings have no option names.
-* `localStorage` lasts, like the card, until the emulator is closed or reloaded.
+* Missing: the RSA and PKCS#12 `crypto` operations, protected books' keys, the upload
+  WebSocket (plugins fall back to `/upload`), and the settings `dictionaryName`, `language` and KOReader sync's.
+* `localStorage` lasts, like the card, until the emulator is closed or reloaded. As on a device, all pages share it.
 
 The device itself has no Wi-Fi, so on-screen catalogs and sign-in stop at its Wi-Fi screen.
 
@@ -186,7 +202,7 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner
 web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm;
-           plugins' web pages (plugin-frame.*, device-api.js, device/)
+           web UI and plugins' web pages (web-frame.html, plugin-frame.*, device-*.js, device/)
 tools/     mkrom.py (packs the ROM ELF), pie_encodings.py
 ```
 

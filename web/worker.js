@@ -1,7 +1,7 @@
 // Runs the emulator off the main thread, paced to real time.
 'use strict';
 
-importScripts('device-api.js');
+importScripts('device-pages.js', 'device-settings.js', 'device-api.js');
 
 const HZ = 240e6;
 let x = null;            // wasm exports
@@ -106,13 +106,15 @@ function readJson(path) {
 // Where the firmware looks for plugin folders; earlier roots win.
 const PLUGIN_ROOTS = ['/.crosspoint/plugins', '/plugins', '/.plugins'];
 const PLUGIN_MARKERS = ['manifest.json', 'plugin.js', 'device.json'];
-const SETTINGS_FILE = '/.crosspoint/settings.json';
+let settingsFile = '/.crosspoint/settings.json';   // of the loaded firmware
 
 // What the loaded firmware's plugin system offers, from the strings in its
 // image: null without one, else the capabilities it advertises to catalogs.
 let pluginSupport = null;
 function findPluginSupport(fw) {
   const s = new TextDecoder('latin1').decode(fw);
+  // CrossInk only reads CrossPoint's file until it has its own
+  settingsFile = `/.crosspoint/${s.includes('/.crosspoint/crossink-settings.json') ? 'crossink-' : ''}settings.json`;
   if (!s.includes(PLUGIN_ROOTS[0]) || !s.includes('pluginsEnabled')) return null;
   const caps = /catalog\.[a-z_]+(?:,[a-z0-9_.]+)+/.exec(s);
   const version = /CrossPoint-ESP32-(\d[\w.+-]*)/.exec(s);
@@ -153,10 +155,10 @@ function installedPlugins(files) {
 // Turn on Settings → Connectivity → Plugins in the firmware's settings file.
 function enablePlugins() {
   if (!pluginSupport) return;
-  const s = readJson(SETTINGS_FILE);
-  if (!s && readFile(SETTINGS_FILE)) return;   // unreadable: leave it to the firmware
+  const s = readJson(settingsFile);
+  if (!s && readFile(settingsFile)) return;   // unreadable: leave it to the firmware
   if (s && s.pluginsEnabled === 1) return;
-  if (writeFile(SETTINGS_FILE, enc.encode(JSON.stringify({ ...s, pluginsEnabled: 1 }))) !== 0) {
+  if (writeFile(settingsFile, enc.encode(JSON.stringify({ ...s, pluginsEnabled: 1 }))) !== 0) {
     postMessage({ type: 'error', text: 'Could not turn plugins on: ' + bufText() });
     return;
   }
@@ -193,8 +195,15 @@ function localUnixTime() {
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
 }
 
-// Hold Power from now on for POWER_ON_HOLD.
+// The firmware only writes its settings file once something changes, but the web
+// UI shows what is in it. Given an empty one, it fills in every setting at boot.
+function seedSettings() {
+  if (hasWebUi() && !readFile(settingsFile)) writeFile(settingsFile, enc.encode('{}'));
+}
+
+// Switch on a device that isn't running yet: hold Power from now on for POWER_ON_HOLD.
 function powerOn() {
+  seedSettings();
   pending = []; lastEventAt = 0; powerHeldUntil = 0;
   const now = nowCycles();
   pending.push({ apply: () => x.xt_button(POWER_PIN, 1), at: now },
@@ -235,6 +244,7 @@ async function load(fw, board) {
     return;
   }
   pluginSupport = findPluginSupport(new Uint8Array(fw));
+  findWebPages(new Uint8Array(fw));
   // Nothing has run yet, so the firmware finds these files when it mounts the card.
   for (const f of files) {
     if (writeFile(f.path, f.data) !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
@@ -248,7 +258,7 @@ async function load(fw, board) {
   lastTick = performance.now();
   statT = lastTick; statInsns = x.xt_insns(); statEmu = x.xt_time();
   const b = x.xt_board();
-  postMessage({ type: 'loaded', board: b, auto: board === 'auto' });
+  postMessage({ type: 'loaded', board: b, auto: board === 'auto', webUi: hasWebUi() });
   sendSetup();
   postMessage({ type: 'console', text: `[emulator] device: ${BOARDS[b]}${board === 'auto' ? ' (from the firmware)' : ''}\n` });
   sendFiles();
@@ -286,7 +296,7 @@ function sendFiles() {
   if (!x || !loaded) return;
   const files = listFiles();
   postMessage({ type: 'files', files });
-  const settings = readJson(SETTINGS_FILE);
+  const settings = readJson(settingsFile);
   postMessage({
     type: 'plugins',
     plugins: installedPlugins(files),
@@ -452,13 +462,13 @@ onmessage = (e) => {
       sendFiles();
       break;
     }
-    case 'hostplugin':     // m.port: from a plugin's web page (device-api.js)
-      if (loaded) hostPlugin(m.name, m.port);
+    case 'hostpage':       // m.port: from a page of the device's web UI or of a plugin (device-api.js)
+      if (loaded) hostPage(m.name, m.port);
       break;
-    case 'unhostplugin':
-      if (unhostPlugin()) {
+    case 'unhostpage':
+      if (unhostPage()) {
         restart();
-        postMessage({ type: 'console', text: '[emulator] the plugin changed the card: restarted so the firmware sees it\n' });
+        postMessage({ type: 'console', text: '[emulator] the web page changed the card: restarted so the firmware sees it\n' });
         sendFiles();
       }
       break;
