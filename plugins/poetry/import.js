@@ -346,5 +346,5 @@
     return { title: book.title, author: book.author, split: (mode) => split(lines, mode).map(p => ({ ...p, author: book.author })) };
   }
 
-  root.PoetryImport = { readEpub, MODES };
+  root.PoetryImport = { readEpub, unzip, MODES };
 })(self);

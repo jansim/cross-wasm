@@ -1,5 +1,7 @@
 // Poetry's card on the reader's Plugins page: find poems on PoetryDB, take
-// them out of an EPUB (see import.js) or paste your own, and save them to /Poetry as one typeset EPUB (see epub.js).
+// them out of an EPUB (see import.js) or paste your own, and save them to /Poetry
+// as one typeset EPUB (see epub.js). Also keeps a book of random poems and the favorites
+// and ratings (see library.js).
 CrossPoint.registerPlugin(async (container, api) => {
   'use strict';
   const DB = 'https://poetrydb.org/';
@@ -26,11 +28,45 @@ CrossPoint.registerPlugin(async (container, api) => {
       .poetry li details { margin: 0; }
       .poetry .drop { margin: 12px 0; padding: 4px 12px; border: 2px dashed var(--border-color); border-radius: 6px; }
       .poetry .drop.over { border-color: var(--font-color); }
+      .poetry .heart, .poetry .stars button { border: 0; padding: 4px; background: none; color: var(--muted-color); font-size: 1.3em; line-height: 1; cursor: pointer; }
+      .poetry .heart.on, .poetry .stars .on { color: var(--accent-color, var(--font-color)); }
+      .poetry li > .stars { flex: none; white-space: nowrap; }
+      .poetry li.top { align-items: flex-start; }
+      .poetry h3 { margin: 24px 0 8px; }
       .poetry details { margin: 12px 0; }
       .poetry summary { cursor: pointer; }
     </style>
     <div class="poetry">
       <h2>Poetry</h2>
+      <h3>Random poems</h3>
+      <p class="poetry-msg" data-id="random-status" role="status">Reading your bookmarks…</p>
+      <div class="bar">
+        <button class="action-btn" type="button" data-id="refresh" disabled>Refresh</button>
+        <select data-id="source" aria-label="Draw from"><option value="">From PoetryDB</option></select>
+        <select data-id="length" aria-label="Length">
+          <option value="40">Up to 40 lines</option><option value="100" selected>Up to 100 lines</option><option value="">Any length</option>
+        </select>
+      </div>
+      <h3>Favorites and ratings</h3>
+      <div class="bar">
+        <select data-id="show" aria-label="Show">
+          <option value="favorite">Favorites</option><option value="rated">All rated</option>
+          <option value="5">5 stars</option><option value="4">4 stars</option><option value="3">3 stars</option><option value="2">2 stars</option><option value="1">1 star</option>
+        </select>
+        <select data-id="order" aria-label="Sort by"><option value="new">Newest first</option><option value="stars">Best first</option><option value="author">By poet</option><option value="title">By title</option></select>
+        <input data-id="filter" type="search" placeholder="Filter" aria-label="Filter">
+      </div>
+      <p class="poetry-msg" data-id="library-status" role="status"></p>
+      <ul class="found" data-id="library"></ul>
+      <details>
+        <summary>How to favorite and rate while reading</summary>
+        <p>Bookmark a poem to make it a favorite. To rate it, open a number after “Rate:” below the poem and bookmark the page that opens. Then come back to this page: it reads the bookmarks.</p>
+        <div data-id="hold" hidden>
+          <p>Holding Select can set a bookmark, which is quicker than the menu. This applies to all books.</p>
+          <button class="folder-action-btn" type="button" data-id="hold-fix">Bookmark by holding Select</button>
+        </div>
+      </details>
+      <h3>Make a book</h3>
       <p>Pick poems and save them as a book set for verse. It goes in the /${FOLDER} folder.</p>
       <form class="bar" data-id="search">
         <select data-id="field" aria-label="Search in">
@@ -55,6 +91,7 @@ CrossPoint.registerPlugin(async (container, api) => {
           <ul class="found" data-id="import-list"></ul>
           <div class="bar">
             <button class="action-btn" type="button" data-id="import-add">Add</button>
+            <button class="folder-action-btn" type="button" data-id="import-source">Draw random poems from these</button>
             <button class="folder-action-btn" type="button" data-id="import-all">Tick all</button>
             <button class="folder-action-btn" type="button" data-id="import-none">Untick all</button>
           </div>
@@ -98,7 +135,10 @@ CrossPoint.registerPlugin(async (container, api) => {
     s.onerror = () => reject(new Error(`could not load ${file}`));
     document.body.appendChild(s);
   });
-  const { buildEpub, fileName, stanzas } = await load('epub.js', 'PoetryEpub');
+  const { buildEpub, typeset, tidy, fileName, stanzas } = await load('epub.js', 'PoetryEpub');
+  const { readEpub, unzip, MODES } = await load('import.js', 'PoetryImport');
+  const { createLibrary } = await load('library.js', 'PoetryLibrary');
+  const library = createLibrary({ typeset, unzip, tidy, writeFile: api.writeFile });
 
   // ---- PoetryDB -----------------------------------------------------------------
 
@@ -128,6 +168,95 @@ CrossPoint.registerPlugin(async (container, api) => {
     if (!poem) throw new Error('PoetryDB did not return it');
     return poem;
   }
+
+  // ---- random poems, favorites and ratings ------------------------------------------------
+
+  // A line of text and, when opened, the poem.
+  function poemDetails(p, note) {
+    const details = document.createElement('details'), summary = document.createElement('summary'), small = document.createElement('small');
+    small.textContent = ' ' + note;
+    summary.append(p.title, small);
+    details.append(summary);
+    details.ontoggle = () => {
+      if (details.children.length > 1) return;
+      const pre = document.createElement('pre');
+      pre.textContent = Array.isArray(p.lines) ? p.lines.join('\n') : p.lines;
+      details.append(pre);
+    };
+    return details;
+  }
+
+  let busy = 0;
+  // Does something with the library, then shows it.
+  async function withLibrary(id, message, work) {
+    busy++;
+    $('refresh').disabled = $('source').disabled = true;
+    say(id, message);
+    let failed = '';
+    try {
+      const { problems } = await work();
+      if (problems.length) failed = `Could not read ${problems.join('; ')}`;
+    } catch (e) {
+      failed = `That did not work: ${e.message}`;
+    }
+    if (--busy) return;
+    $('refresh').disabled = $('source').disabled = false;
+    showLibrary();
+    if (failed) say(id, failed, true);
+  }
+
+  function showLibrary() {
+    const all = library.poems(), show = $('show').value, words = $('filter').value.trim().toLowerCase(), source = library.source;
+    const at = library.random && new Date(library.random.at).toLocaleDateString();
+    const favorites = all.filter(p => p.favorite).length;
+    say('random-status', library.random
+      ? `${library.random.count} random poems on the reader since ${at}, and ${favorites} favorite${favorites === 1 ? '' : 's'}. Refresh replaces the random ones and keeps the favorites.`
+      : `Refresh puts ${library.RANDOM_COUNT} random poems on the reader, to read offline as “Random Poems”.`);
+    $('source').replaceChildren(new Option('From PoetryDB', ''), ...(source ? [new Option(`From ${source}`, source, true, true)] : []));
+
+    const by = {
+      new: (a, b) => (b.since || 0) - (a.since || 0), stars: (a, b) => b.stars - a.stars,
+      author: (a, b) => a.author.localeCompare(b.author), title: (a, b) => a.title.localeCompare(b.title),
+    }[$('order').value];
+    const shown = all.filter(p => (show === 'favorite' ? p.favorite : show === 'rated' ? p.stars : p.stars === +show))
+      .filter(p => !words || `${p.title}\n${p.author}\n${p.lines}`.toLowerCase().includes(words)).sort(by);
+    say('library-status', shown.length ? `${shown.length} poem${shown.length === 1 ? '' : 's'}.` : words ? 'Nothing matches.' : 'None yet.');
+    const open = new Set([...$('library').querySelectorAll('li')].filter(li => li.querySelector('details').open).map(li => li.dataset.poem));
+    $('library').replaceChildren(...shown.map(p => {
+      const li = document.createElement('li'), text = document.createElement('span'), stars = document.createElement('span'), heart = document.createElement('button');
+      li.className = 'top';
+      li.dataset.poem = p.id;
+      const details = poemDetails(p, p.author);
+      details.open = open.has(p.id);
+      text.append(details);
+      stars.className = 'stars';
+      for (let n = 1; n <= 5; n++) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = n <= p.stars ? '★' : '☆';
+        b.classList.toggle('on', n <= p.stars);
+        b.setAttribute('aria-label', n === p.stars ? `Remove the rating of ${p.title}` : `Give ${p.title} ${n} of 5 stars`);
+        b.onclick = () => withLibrary('library-status', 'Saving…', () => library.set(p.id, { stars: n === p.stars ? 0 : n }));
+        stars.append(b);
+      }
+      heart.type = 'button';
+      heart.className = `heart${p.favorite ? ' on' : ''}`;
+      heart.textContent = p.favorite ? '♥' : '♡';
+      heart.setAttribute('aria-label', `${p.title} is a favorite`);
+      heart.setAttribute('aria-pressed', !!p.favorite);
+      heart.onclick = () => withLibrary('library-status', 'Saving…', () => library.set(p.id, { favorite: p.favorite ? 0 : 1 }));
+      li.append(text, stars, heart);
+      return li;
+    }));
+  }
+
+  for (const id of ['show', 'order']) $(id).onchange = showLibrary;
+  $('filter').oninput = showLibrary;
+  $('refresh').onclick = () => withLibrary('random-status', 'Getting new poems…', () => library.refresh({
+    maxLines: +$('length').value || Infinity,
+    draw: () => query('random/15/title,author,lines'),   // few at a time, as the reader relays only small answers
+  }));
+  $('source').onchange = () => withLibrary('random-status', 'Saving…', () => library.chooseSource($('source').value));
 
   // ---- lists ----------------------------------------------------------------------
 
@@ -227,27 +356,17 @@ CrossPoint.registerPlugin(async (container, api) => {
   function countTicks() {
     const n = found.filter(f => f.tick.checked).length;
     $('import-add').textContent = `Add ${n} poem${n === 1 ? '' : 's'}`;
-    $('import-add').disabled = !n;
+    $('import-add').disabled = $('import-source').disabled = !n;
   }
 
   function showImport() {
     found = imported.split($('import-mode').value).map(poem => {
       const li = document.createElement('li'), tick = document.createElement('input'), text = document.createElement('span');
-      const details = document.createElement('details'), summary = document.createElement('summary'), small = document.createElement('small');
       tick.type = 'checkbox';
       tick.checked = poem.likely;
       tick.setAttribute('aria-label', poem.title);
       tick.onchange = countTicks;
-      small.textContent = ` ${poem.count} line${poem.count === 1 ? '' : 's'}`;
-      summary.append(poem.title, small);
-      details.append(summary);
-      details.ontoggle = () => {
-        if (details.children.length > 1) return;
-        const pre = document.createElement('pre');
-        pre.textContent = poem.lines.join('\n');
-        details.append(pre);
-      };
-      text.append(details);
+      text.append(poemDetails(poem, `${poem.count} line${poem.count === 1 ? '' : 's'}`));
       li.append(tick, text);
       return { poem, tick, li };
     });
@@ -264,7 +383,6 @@ CrossPoint.registerPlugin(async (container, api) => {
     $('file').disabled = true;
     say('import-status', 'Reading…');
     try {
-      const { readEpub, MODES } = await load('import.js', 'PoetryImport');
       imported = await readEpub(await file.arrayBuffer(), (i, n) => say('import-status', `Reading part ${i} of ${n}…`));
       $('import-mode').replaceChildren(...Object.entries(MODES).map(([value, label]) => new Option(`Divide by: ${label}`, value)));
       $('import-author').value = imported.author;
@@ -289,6 +407,13 @@ CrossPoint.registerPlugin(async (container, api) => {
   for (const [id, on] of [['import-all', true], ['import-none', false]]) {
     $(id).onclick = () => { for (const f of found) f.tick.checked = on; countTicks(); };
   }
+  $('import-source').onclick = async () => {
+    const author = $('import-author').value.trim(), poems = found.filter(f => f.tick.checked).map(({ poem }) => ({ title: poem.title, author, lines: poem.lines }));
+    $('import').hidden = true;
+    say('import-status', 'Saving…');
+    await withLibrary('random-status', 'Saving…', () => library.chooseSource(imported.title || 'your book', poems));
+    say('import-status', library.source ? `Refresh, at the top, now draws from the ${poems.length} poems of “${library.source}”.` : 'Not saved.', !library.source);
+  };
   $('import-add').onclick = () => {
     const author = $('import-author').value.trim(), added = found.filter(f => f.tick.checked);
     book.push(...added.map(({ poem }) => ({ title: poem.title, author, lines: poem.lines })));
@@ -300,32 +425,13 @@ CrossPoint.registerPlugin(async (container, api) => {
 
   // ---- saving -----------------------------------------------------------------------
 
-  // Through /upload, so that the reader drops its cache of an older copy and
-  // lists the book in the Library. Returns false if the person keeps the old one.
-  async function upload(name, bytes) {
-    await fetch('/mkdir', { method: 'POST', body: new URLSearchParams({ name: FOLDER, path: '/' }) });   // 400 when it exists
-    const send = (overwrite) => {
-      const form = new FormData();
-      form.append('file', new Blob([bytes], { type: 'application/epub+zip' }), name);
-      return fetch(`/upload?path=/${FOLDER}${overwrite ? '&overwrite=1' : ''}`, { method: 'POST', body: form });
-    };
-    let r = await send(false);
-    if (r.ok) return true;
-    let why = await r.text();
-    if (/already exists/i.test(why)) {
-      if (!confirm(`Replace /${FOLDER}/${name}?`)) return false;
-      r = await send(true);
-      if (r.ok) return true;
-      why = await r.text();
-    }
-    throw new Error(why || `HTTP ${r.status}`);
-  }
-
   async function save(button, name, getBytes) {
     button.disabled = true;
     say('status', 'Saving…');
     try {
-      say('status', await upload(name, await getBytes()) ? `Saved /${FOLDER}/${name}` : 'Not saved.');
+      const bytes = await getBytes();
+      const { value } = await library.saveBook(name, bytes, () => confirm(`Replace /${FOLDER}/${name}? Its favorites and ratings are kept.`));
+      say('status', value ? `Saved /${FOLDER}/${name}` : 'Not saved.');
     } catch (e) {
       say('status', `Could not save: ${e.message}`, true);
     }
@@ -342,24 +448,29 @@ CrossPoint.registerPlugin(async (container, api) => {
     return r.arrayBuffer();
   });
 
-  // ---- paragraph alignment ----------------------------------------------------------
+  // ---- settings of the reader ---------------------------------------------------------
 
-  // The reader's alignment setting overrides a book's. 0 is Justify, 4 Book's Style.
-  $('align-fix').onclick = async () => {
+  async function change(key, value, id, done) {
     try {
-      const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"paragraphAlignment":4}' });
+      const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [key]: value }) });
       if (!r.ok) throw new Error(await r.text());
-      $('align').hidden = true;
-      say('status', 'Paragraph Alignment is now Book\'s Style.');
+      $(id).hidden = true;
+      say('status', done);
     } catch (e) {
       say('status', `Could not change the setting: ${e.message}`, true);
     }
-  };
+  }
+  // The reader's alignment setting overrides a book's. 0 is Justify, 4 Book's Style.
+  $('align-fix').onclick = () => change('paragraphAlignment', 4, 'align', 'Paragraph Alignment is now Book\'s Style.');
+  // 2 is Bookmark
+  $('hold-fix').onclick = () => change('longPressMenuFunction', 2, 'hold', 'Holding Select now sets a bookmark.');
 
   showBook();
+  withLibrary('random-status', 'Reading your bookmarks…', library.sync);
   try {
-    const list = await (await fetch('/api/settings?keys=paragraphAlignment')).json();
+    const list = await (await fetch('/api/settings?keys=paragraphAlignment,longPressMenuFunction')).json();
     $('align').hidden = !list.some(s => s.key === 'paragraphAlignment' && s.value === 0);
+    $('hold').hidden = !list.some(s => s.key === 'longPressMenuFunction' && s.value !== 2);
   } catch (e) { /* only a hint */ }
   try {
     const { authors } = await (await fetch(DB + 'author')).json();

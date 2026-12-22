@@ -112,7 +112,8 @@ so they only work on a real reader: a card on the reader's Plugins web page that
 shuffled) EPUB, and a poem browser under
 **Home → Plugins**. See its [README](plugins/poetry/README.md). `epub.js` does the typesetting and
 explains how the markup suits CrossPoint's layout; `import.js` takes poems out of an EPUB by
-laying it out in the browser and measuring where the lines are; after changing it or `tools/poetry/starter.json`,
+laying it out in the browser and measuring where the lines are; `library.js` keeps 30 random poems,
+favorites and ratings, which it reads from the bookmarks made on the reader; after changing it or `tools/poetry/starter.json`,
 run `node tools/poetry/build-starter.js`.
 
 ### GitHub Pages
@@ -138,7 +139,8 @@ cargo build --release
 `--press t:button:secs` holds a button (e.g. `0:power:2.5` to switch the device on, as the web
 page does; `home` is the X4 Pro Home key); `--tap t:x:y[:secs]` touches the X4 Pro screen at panel
 pixel (x, y) of the 800×480 panel; `--board x4c|x4pro` overrides the device detected from the firmware;
-`--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM;
+`--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM; `--sd-out dir` copies the SD card's files to a folder at
+the end;
 `--flash-out flash.bin` writes the 16 MB flash at the end (it can be run again as a firmware);
 `--skip-setup` marks the stock firmware's first-run setup as done before booting;
 `--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
