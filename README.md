@@ -114,7 +114,7 @@ shuffled) EPUB, and a poem browser under
 cover, `epub.js` does the typesetting and explains how the markup suits CrossPoint's layout; `import.js` takes poems out of an EPUB by
 laying it out in the browser and measuring where the lines are; `library.js` keeps 30 random poems
 and the favorites, which it reads from the bookmarks made on the reader; after changing it or `tools/poetry/starter.json`,
-run `node tools/poetry/build-starter.js`.
+run `node tools/poetry/build-starter.js` (needs Playwright).
 
 ### GitHub Pages
 

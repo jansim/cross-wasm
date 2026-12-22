@@ -1,8 +1,7 @@
-// Sets poems as an EPUB for CrossPoint's reader. Used by plugin.js in the
-// browser and by tools/poetry/build-starter.js in Node.
+// Sets poems as an EPUB for CrossPoint's reader. Used by plugin.js and by
+// tools/poetry/build-starter.js.
 (function (root) {
   'use strict';
-  const drawCover = typeof require === 'function' ? require('./cover.js') : root.poetryCover;
 
   // What the reader does with verse, and so how a poem is marked up:
   // - Each line is a <p> of its own, so that a line too long for the screen
@@ -135,6 +134,7 @@ ${body}</body>
     const name = tidy(title) || 'Poems';
     const poets = [...new Set(poems.map(p => tidy(p.author)).filter(Boolean))];
     const creator = poets.length === 1 ? poets[0] : 'Various poets';
+    const author = poets.length === 1 && !name.includes(creator) ? creator : '';   // on the cover
     const chapters = poems.map((p, i) => ({ file: `poem${i + 1}.xhtml`, title: tidy(p.title) || 'Untitled', body: poemBody({ ...p, title: tidy(p.title) || 'Untitled' }), poem: i }));
     const docs = [];
     if (poems.length > 1) {   // a single poem opens on the poem itself
@@ -186,7 +186,7 @@ ${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>
       ['OEBPS/nav.xhtml', nav],
       ['OEBPS/toc.ncx', ncx],
       ['OEBPS/style.css', CSS],
-      ['OEBPS/cover.png', drawCover({ seed: hash, date: modified }, crc32)],
+      ['OEBPS/cover.png', root.poetryCover({ title: name, author, seed: hash, date: modified }, crc32)],
       ...files,
     ]);
     const size = (text) => new TextEncoder().encode(text).length;
@@ -201,7 +201,5 @@ ${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>
     return (s.replace(/[. ]+$/, '') || 'Poems') + '.epub';
   }
 
-  const api = { typeset, buildEpub, tidy, stanzas, poemBody, fileName };
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.PoetryEpub = api;
-})(typeof self !== 'undefined' ? self : this);
+  root.PoetryEpub = { typeset, buildEpub, tidy, stanzas, fileName };
+})(self);
