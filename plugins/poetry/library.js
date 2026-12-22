@@ -1,9 +1,10 @@
 // Favorites and the random poems. The reader cannot run plugin code, so a person
-// marks a poem with a bookmark while reading, and this page reads the bookmark files the next time it is open.
+// marks a poem with a bookmark while reading, and this page reads the bookmark
+// files the next time it is open.
 //
 // On the card, in /Poetry:
-//   library.json          every favorite with its text, and what the bookmarks of
-//                         each book were when last read
+//   library.json          every favorite with its text, and which spine items of
+//                         each book had a bookmark when last read
 //   Favorite Poems.epub   all favorites, rebuilt when they change
 //   Random Poems.epub     replaced by each refresh
 //   random-source.json    the poems of the EPUB to draw from, if one was chosen
@@ -13,29 +14,22 @@
   const LIBRARY = 'library.json', SOURCE = 'random-source.json';
   const FAVORITES = 'Favorite Poems.epub', RANDOM = 'Random Poems.epub';
   const RANDOM_COUNT = 30;
-  const MAX_LINES = 250;   // of a random poem
   const MARKS = '/.crosspoint/bookmarks';
   const MARKS_LIMIT = 48000;   // the reader loads no more than 50,000 bytes of bookmarks
-  const SEEN_LIMIT = 3000;
 
   function createLibrary({ typeset, unzip, tidy, writeFile }) {
     // The same poem has the same id in every book: only its letters count.
     function idOf(p) {
-      const lines = Array.isArray(p.lines) ? p.lines.join('\n') : p.lines;
-      const letters = `${tidy(p.title)}|${tidy(p.author)}|${lines}`.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}|]/gu, '');
-      let a = 0x811c9dc5, b = 5381;
-      for (let i = 0; i < letters.length; i++) {
-        a = Math.imul(a ^ letters.charCodeAt(i), 0x01000193);
-        b = Math.imul(b, 33) + letters.charCodeAt(i) | 0;
-      }
-      return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+      const letters = `${tidy(p.title)}|${tidy(p.author)}|${p.lines.join('')}`.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}|]/gu, '');
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < letters.length; i++) hash = Math.imul(hash ^ letters.charCodeAt(i), 0x01000193);
+      return (hash >>> 0).toString(36);
     }
 
     // ---- the card ---------------------------------------------------------------------
 
-    const url = (path) => '/download?path=' + encodeURIComponent(path);
     async function read(path) {   // null when there is no such file
-      const r = await fetch(url(path), { cache: 'no-store' });
+      const r = await fetch('/download?path=' + encodeURIComponent(path), { cache: 'no-store' });
       if (r.status === 404) return null;
       if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
       return r.arrayBuffer();
@@ -58,13 +52,10 @@
     // Through /upload, so that the reader drops its cache of an older copy and lists
     // a book in the Library. Returns false if the file exists and overwrite is not set.
     async function put(name, data, overwrite) {
-      const send = () => {
-        const form = new FormData();
-        form.append('file', new Blob([data], { type: name.endsWith('.epub') ? 'application/epub+zip' : 'application/json' }), name);
-        return fetch(`/upload?path=${FOLDER}${overwrite ? '&overwrite=1' : ''}`, { method: 'POST', body: form });
-      };
+      const form = new FormData();
+      form.append('file', new Blob([data]), name);
       await fetch('/mkdir', { method: 'POST', body: new URLSearchParams({ name: FOLDER.slice(1), path: '/' }) });   // 400 when it exists
-      const r = await send();
+      const r = await fetch(`/upload?path=${FOLDER}${overwrite ? '&overwrite=1' : ''}`, { method: 'POST', body: form });
       if (r.ok) return true;
       const why = await r.text();
       if (!overwrite && /already exists/i.test(why)) return false;
@@ -107,66 +98,43 @@
       return { title, author, lines };
     }
 
-    // The poems that have a bookmark, by id.
-    function marksOf(spineItems, book) {
-      const marks = {};
-      for (const i of spineItems) if (book[i]) marks[idOf(book[i])] = book[i];
-      return marks;
-    }
-
     // ---- the library ----------------------------------------------------------------------
 
     let lib;
-    const empty = () => ({ version: 2, poems: {}, books: {}, seen: [], favorites: '', source: '' });
+    const empty = () => ({ poems: {}, books: {}, seen: [], favorites: '', source: '' });
     const save = () => put(LIBRARY, JSON.stringify(lib), true);
 
-    function setFavorite(id, poem, on) {
+    function setFavorite(poem, on) {
+      const id = idOf(poem);
       if (!on) delete lib.poems[id];
       else if (!lib.poems[id]) lib.poems[id] = { title: poem.title, author: poem.author, lines: poem.lines, since: Date.now() };
-    }
-
-    // Version 1 also had ratings. Keeps the favorites, and what is known of the
-    // bookmarks, so that a change made since on the reader still counts.
-    function upgrade() {
-      const favorite = Object.entries(lib.poems).filter(([, p]) => p.favorite);
-      lib.poems = Object.fromEntries(favorite.map(([id, { title, author, lines, since }]) => [id, { title, author, lines, since }]));
-      for (const b of Object.values(lib.books)) {
-        b.seen = '';
-        b.marks = Object.keys(b.marks).filter(id => b.marks[id][0]);
-      }
-      if (lib.favorites) lib.favorites = 'rebuild';
-      lib.version = 2;
     }
 
     // Takes over what changed in the bookmarks since they were last read.
     async function sync() {
       lib = Object.assign(empty(), await readJson(`${FOLDER}/${LIBRARY}`));
-      if (lib.version === 1) upgrade();
-      const books = (await list(FOLDER)).filter(f => /\.epub$/i.test(f)), files = new Set(await list(MARKS)), problems = [];
+      const books = (await list(FOLDER)).filter(f => /\.epub$/i.test(f)), files = await list(MARKS), problems = [];
       let changed = false;
       for (const name of Object.keys(lib.books)) if (!books.includes(name)) { delete lib.books[name]; changed = true; }
       if (!books.includes(FAVORITES)) lib.favorites = '';   // deleted on the reader: make it again
       for (const name of books) {
-        const last = lib.books[name] || { seen: '[]', marks: [] };
         try {
-          const file = files.has(marksName(name)) && await readJson(`${MARKS}/${marksName(name)}`);
-          const bookmarks = ((file && file.bookmarks) || []).map(b => b.si || 0);
-          const seen = JSON.stringify(bookmarks);
-          if (seen === last.seen) continue;
-          const marks = bookmarks.length ? marksOf(bookmarks, await readBook(await read(`${FOLDER}/${name}`))) : {};
-          for (const id of Object.keys(marks)) if (!last.marks.includes(id)) setFavorite(id, marks[id], true);
-          for (const id of last.marks) if (!marks[id]) setFavorite(id, null, false);
-          lib.books[name] = { seen, marks: Object.keys(marks) };
+          const file = files.includes(marksName(name)) ? await readJson(`${MARKS}/${marksName(name)}`) : { bookmarks: [] };
+          const before = lib.books[name] || [], now = [...new Set(file.bookmarks.map(b => b.si))];
+          const added = now.filter(i => !before.includes(i)), gone = before.filter(i => !now.includes(i));
+          if (!added.length && !gone.length) continue;
+          const poems = await readBook(await read(`${FOLDER}/${name}`));
+          for (const i of added) if (poems[i]) setFavorite(poems[i], true);
+          for (const i of gone) if (poems[i]) setFavorite(poems[i], false);
+          lib.books[name] = now;
           changed = true;
         } catch (e) {
-          problems.push(`${name}: ${e.message}`);   // such as a book from elsewhere: go on with the others
+          problems.push(`${name}: ${e.message}`);
         }
       }
       if (changed) await save();
       return problems;
     }
-
-    const favorites = () => Object.entries(lib.poems).sort((a, b) => a[1].since - b[1].since);
 
     // A new book under a name has none of the bookmarks of the old one.
     async function forget(name) {
@@ -177,7 +145,7 @@
     // Makes the favorites book and its bookmarks agree with the library. Each
     // favorite is bookmarked in it, so taking the bookmark off is a way to drop it.
     async function writeFavorites() {
-      const list = favorites(), wanted = list.map(([id]) => id).join(), poems = list.map(([, p]) => p);
+      const poems = Object.values(lib.poems).sort((a, b) => a.since - b.since), wanted = poems.map(idOf).join();
       if (lib.favorites === wanted) return;
       lib.favorites = '';   // until all of it is written
       await forget(FAVORITES);
@@ -199,7 +167,7 @@
         const text = JSON.stringify({ bookmarks });
         if (text.length < MARKS_LIMIT) {
           await writeFile(`${MARKS}/${marksName(FAVORITES)}`, btoa(unescape(encodeURIComponent(text))));
-          lib.books[FAVORITES] = { seen: JSON.stringify(bookmarks.map(b => b.si)), marks: list.map(([id]) => id) };
+          lib.books[FAVORITES] = bookmarks.map(b => b.si);
         }
       }
       lib.favorites = wanted;
@@ -217,7 +185,7 @@
 
     // Replaces the random poems. draw() gives some random poems, and is called until
     // there are enough that are new and not longer than maxLines.
-    async function refresh({ maxLines = MAX_LINES, draw }) {
+    async function refresh({ maxLines, draw }) {
       const picked = new Map(), spare = new Map(), seen = new Set(lib.seen);
       let source = null;
       if (lib.source) {
@@ -242,10 +210,9 @@
       });
       await forget(RANDOM);
       await put(RANDOM, bytes, true);
-      lib.seen = [...lib.seen.filter(id => !picked.has(id)), ...picked.keys()].slice(-SEEN_LIMIT);
+      lib.seen = [...lib.seen.filter(id => !picked.has(id)), ...picked.keys()];
       lib.random = { count: picked.size, at: Date.now() };
       await save();
-      return picked.size;
     }
 
     // One thing at a time, each on what is on the card now: the reader may have been
@@ -265,7 +232,7 @@
     return {
       RANDOM_COUNT,
       sync: () => run(),
-      setFavorite: (id, poem, on) => run(async () => { setFavorite(id, poem, on); await save(); }),
+      setFavorite: (poem, on) => run(async () => { setFavorite(poem, on); await save(); }),
       refresh: (options) => run(() => refresh(options)),
       chooseSource: (title, poems) => run(async () => {
         if (poems) await put(SOURCE, JSON.stringify({ title, poems }), true);
@@ -277,13 +244,12 @@
         if (name === FAVORITES || name === RANDOM) throw new Error('this name is taken by the plugin, choose another title');
         if (!await put(name, bytes, false)) {
           if (!ask()) return false;
-          await forget(name);
           await put(name, bytes, true);
         }
         await forget(name);
         return true;
       }),
-      poems: () => Object.entries(lib ? lib.poems : {}).map(([id, p]) => ({ id, ...p })),
+      poems: () => Object.values(lib ? lib.poems : {}),
       get source() { return lib ? lib.source : ''; },
       get random() { return lib && lib.random; },
     };

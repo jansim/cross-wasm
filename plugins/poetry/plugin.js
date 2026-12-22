@@ -175,7 +175,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     details.ontoggle = () => {
       if (details.children.length > 1) return;
       const pre = document.createElement('pre');
-      pre.textContent = Array.isArray(p.lines) ? p.lines.join('\n') : p.lines;
+      pre.textContent = p.lines.join('\n');
       details.append(pre);
     };
     return details;
@@ -203,32 +203,26 @@ CrossPoint.registerPlugin(async (container, api) => {
   function showLibrary() {
     const all = library.poems(), words = $('filter').value.trim().toLowerCase(), source = library.source;
     const at = library.random && new Date(library.random.at).toLocaleDateString();
-    const favorites = all.length;
     say('random-status', library.random
-      ? `${library.random.count} random poems on the reader since ${at}, and ${favorites} favorite${favorites === 1 ? '' : 's'}. Refresh replaces the random ones and keeps the favorites.`
+      ? `${library.random.count} random poems on the reader since ${at}, and ${all.length} favorite${all.length === 1 ? '' : 's'}. Refresh replaces the random ones and keeps the favorites.`
       : `Refresh puts ${library.RANDOM_COUNT} random poems on the reader, to read offline as “Random Poems”.`);
     $('source').replaceChildren(new Option('From PoetryDB', ''), ...(source ? [new Option(`From ${source}`, source, true, true)] : []));
 
     const by = {
-      new: (a, b) => (b.since || 0) - (a.since || 0),
+      new: (a, b) => b.since - a.since,
       author: (a, b) => a.author.localeCompare(b.author), title: (a, b) => a.title.localeCompare(b.title),
     }[$('order').value];
-    const shown = all
-      .filter(p => !words || `${p.title}\n${p.author}\n${p.lines}`.toLowerCase().includes(words)).sort(by);
+    const shown = all.filter(p => !words || `${p.title}\n${p.author}\n${p.lines}`.toLowerCase().includes(words)).sort(by);
     say('library-status', shown.length ? `${shown.length} poem${shown.length === 1 ? '' : 's'}.` : words ? 'Nothing matches.' : 'None yet.');
-    const open = new Set([...$('library').querySelectorAll('li')].filter(li => li.querySelector('details').open).map(li => li.dataset.poem));
     $('library').replaceChildren(...shown.map(p => {
       const li = document.createElement('li'), text = document.createElement('span'), heart = document.createElement('button');
       li.className = 'top';
-      li.dataset.poem = p.id;
-      const details = poemDetails(p, p.author);
-      details.open = open.has(p.id);
-      text.append(details);
+      text.append(poemDetails(p, p.author));
       heart.type = 'button';
       heart.className = 'heart on';
       heart.textContent = '♥';
       heart.setAttribute('aria-label', `Remove ${p.title} from the favorites`);
-      heart.onclick = () => withLibrary('library-status', 'Saving…', () => library.setFavorite(p.id, p, false));
+      heart.onclick = () => withLibrary('library-status', 'Saving…', () => library.setFavorite(p, false));
       li.append(text, heart);
       return li;
     }));
