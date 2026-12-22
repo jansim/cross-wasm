@@ -271,6 +271,28 @@ pub unsafe extern "C" fn xt_sd_read(pp: *const u8, pn: u32) -> i32 {
     with(|m| m.sd_read_file(&path).map(|d| set_buf(d) as i32).unwrap_or(-1), -1)
 }
 
+/// Newline separated "name\tsize\td|f" entries of a directory into buf;
+/// returns the length, or -1 when there is no such directory.
+#[no_mangle]
+pub unsafe extern "C" fn xt_sd_list_dir(pp: *const u8, pn: u32) -> i32 {
+    let path = text(pp, pn);
+    with(
+        |m| {
+            let Some(ents) = m.sd_list_dir(&path) else { return -1 };
+            let lines = ents.iter().map(|(n, s, d)| format!("{}\t{}\t{}\n", n, s, if *d { 'd' } else { 'f' }));
+            set_buf(lines.collect::<String>().into_bytes()) as i32
+        },
+        -1,
+    )
+}
+
+/// Create a directory with its parents; returns 0, or -1 when that fails.
+#[no_mangle]
+pub unsafe extern "C" fn xt_sd_mkdir(pp: *const u8, pn: u32) -> i32 {
+    let path = text(pp, pn);
+    with(|m| if m.sd_mkdir(&path) { 0 } else { -1 }, -1)
+}
+
 /// Delete a file or a directory tree; returns 0, or -1 when not found.
 #[no_mangle]
 pub unsafe extern "C" fn xt_sd_remove(pp: *const u8, pn: u32) -> i32 {

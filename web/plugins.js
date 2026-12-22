@@ -104,6 +104,52 @@ function removePlugin(p) {
   }
 }
 
+// ---- web pages (plugin.js) -----------------------------------------------------
+
+// Runs an installed plugin's page in a sandboxed iframe, without access to this
+// page or its site: all it gets is a port to the emulated device's web API in
+// the worker. The device is paused until the page is closed.
+let pageOpen = null;       // the plugin whose page is open
+const blockedHosts = new Set();
+function openPage(p) {
+  pageOpen = p;
+  blockedHosts.clear();
+  $('pg-blocked').hidden = true;
+  $('pg-title').textContent = p.title;
+  if (!$('plugin-page').open) $('plugin-page').showModal();
+  const frame = document.createElement('iframe');
+  frame.sandbox = 'allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox';
+  frame.allow = 'clipboard-write';
+  frame.title = `${p.title} web page`;
+  frame.src = 'plugin-frame.html';
+  let started = false;
+  frame.onload = () => {
+    // a second load is the plugin reloading its page: start over
+    if (started) { openPage(p); return; }
+    started = true;
+    const { port1, port2 } = new MessageChannel();
+    worker.postMessage({ type: 'hostplugin', name: p.name, port: port1 }, [port1]);
+    // '*': a sandboxed page has no origin to name
+    frame.contentWindow.postMessage({ name: p.name, mount: p.mount }, '*', [port2]);
+  };
+  $('pg-frame').replaceChildren(frame);
+}
+
+function showBlocked(host) {
+  if (!pageOpen) return;
+  blockedHosts.add(host);
+  $('pg-blocked').textContent = `No answer from ${[...blockedHosts].join(', ')}: the service doesn't accept requests from a web page, ` +
+    'or can\'t be reached. A real device can still use it.';
+  $('pg-blocked').hidden = false;
+}
+
+$('plugin-page').addEventListener('close', () => {
+  pageOpen = null;
+  $('pg-frame').replaceChildren();
+  worker.postMessage({ type: 'unhostplugin' });
+});
+$('pg-close').onclick = () => $('plugin-page').close();
+
 // ---- list ----------------------------------------------------------------------
 
 function el(tag, className, text) {
@@ -140,6 +186,12 @@ function pluginRow({ entry, local, update }) {
     if (!loaded) b.title = 'Load a firmware first';
     b.onclick = () => installPlugin(entry);
     actions.append(b);
+  }
+  if (local && local.files.includes('plugin.js')) {
+    const b = el('button', 'button primary', 'Open page');
+    b.title = 'Open the plugin\'s web page, as the device would serve it';
+    b.onclick = () => openPage(local);
+    actions.prepend(b);
   }
   if (local) {
     const b = el('button', '', 'Remove');

@@ -89,8 +89,22 @@ kept), turns on **Settings → Connectivity → Plugins** and restarts the devic
 in **Home → Plugins**. Plugins the running firmware can't use are marked, going by the plugin
 capabilities found in its image. Community plugins are third-party code that nobody has vetted.
 
-This replaces only the installing part of the firmware's Plugin Hub: with no Wi-Fi in the
-emulator, most plugins can't do their actual work (see below).
+**Open page** runs an installed plugin's web page (`plugin.js`), as the device's web UI would. The page
+runs in a sandboxed iframe that can reach the emulated card but not the emulator page or its site;
+the device is paused until you close it, and restarts if the plugin changed the card. The firmware's
+own plugin host (`web/device/`) runs there on an emulated version of the device's web API
+(`web/device-api.js`): files, settings, `relay`, `fetchToSd`, `writeFile` and basic `crypto`.
+What differs from a device:
+
+* `relay` and `fetchToSd` are requests from your browser, so services that don't allow other sites
+  (CORS) can't be reached, and headers such as `Cookie` are not sent. The page names the services
+  that didn't answer. Redirects are followed.
+* Missing: the RSA and PKCS#12 `crypto` operations, protected books' keys, font upload, the upload
+  WebSocket (plugins fall back to `/upload`), and the settings `fontSize`, `fontFamily`,
+  `dictionaryName` and `language`. Settings have no option names.
+* `localStorage` lasts, like the card, until the emulator is closed or reloaded.
+
+The device itself has no Wi-Fi, so on-screen catalogs and sign-in stop at its Wi-Fi screen.
 
 ### Developing SD-card plugins
 
@@ -98,8 +112,9 @@ Drop a plugin folder, one containing `manifest.json`, `plugin.js` or `device.jso
 copied to `/plugins/<name>/` (or use **Load from folder** in the Plugins panel). Dropping it
 again replaces the files. This also turns on **Settings → Connectivity → Plugins**; open
 **Home → Plugins** to see it. Listing, `README.md` display and `device.json` parsing work, and errors
-appear in the console (`[PCAT]`). Anything that needs Wi-Fi does not work: catalog browsing and
-sign-in, `plugin.js` in the device's web UI, the job queue and event delivery. Queued events
+appear in the console (`[PCAT]`); **Open page** in the Plugins panel runs `plugin.js`. Anything the
+device does over Wi-Fi does not work: catalog browsing and sign-in on its screen, the job queue
+and event delivery. Queued events
 are still written to `<plugin>/events.jsonl`, which you can download from the file list.
 
 ### GitHub Pages
@@ -170,7 +185,8 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   touch.rs     GT911 touch controller (X4 Pro)
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner
-web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm
+web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm;
+           plugins' web pages (plugin-frame.*, device-api.js, device/)
 tools/     mkrom.py (packs the ROM ELF), pie_encodings.py
 ```
 

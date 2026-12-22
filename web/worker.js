@@ -1,6 +1,8 @@
 // Runs the emulator off the main thread, paced to real time.
 'use strict';
 
+importScripts('device-api.js');
+
 const HZ = 240e6;
 let x = null;            // wasm exports
 let loaded = false;
@@ -113,7 +115,8 @@ function findPluginSupport(fw) {
   const s = new TextDecoder('latin1').decode(fw);
   if (!s.includes(PLUGIN_ROOTS[0]) || !s.includes('pluginsEnabled')) return null;
   const caps = /catalog\.[a-z_]+(?:,[a-z0-9_.]+)+/.exec(s);
-  return { capabilities: caps ? caps[0].split(',') : [] };
+  const version = /CrossPoint-ESP32-(\d[\w.+-]*)/.exec(s);
+  return { capabilities: caps ? caps[0].split(',') : [], version: version ? version[1] : 'unknown' };
 }
 
 // The plugin folders on the card, as the firmware would find them.
@@ -140,6 +143,8 @@ function installedPlugins(files) {
       title: text(device.title) || text(manifest.title) || p.name,
       description: text(device.description) || text(manifest.description),
       version: text(manifest.version),
+      author: text(device.author) || text(manifest.author),
+      mount: text(device.mount) || text(manifest.mount) || 'settings',
       files: [...p.markers],
     };
   });
@@ -322,14 +327,14 @@ function runChunk(limit) {
 
 function status() {
   const s = x.xt_status();
-  return s & 1 ? 'halted' : s & 2 ? 'deep sleep' : paused ? 'paused' : 'running';
+  return s & 1 ? 'halted' : s & 2 ? 'deep sleep' : paused || hosted ? 'paused' : 'running';
 }
 
 function tick() {
   const now = performance.now();
   let dt = Math.min(now - lastTick, 250);
   lastTick = now;
-  if (loaded && !paused && !(x.xt_status() & 1)) {
+  if (loaded && !paused && !hosted && !(x.xt_status() & 1)) {
     const deadline = now + 40;    // never block the worker for long
     if (speed > 0) {
       debt += dt / 1000 * HZ * speed;
@@ -447,6 +452,16 @@ onmessage = (e) => {
       sendFiles();
       break;
     }
+    case 'hostplugin':     // m.port: from a plugin's web page (device-api.js)
+      if (loaded) hostPlugin(m.name, m.port);
+      break;
+    case 'unhostplugin':
+      if (unhostPlugin()) {
+        restart();
+        postMessage({ type: 'console', text: '[emulator] the plugin changed the card: restarted so the firmware sees it\n' });
+        sendFiles();
+      }
+      break;
     case 'enableplugins':
       if (loaded) { enablePlugins(); restart(); sendFiles(); }
       break;
