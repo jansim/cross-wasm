@@ -1,0 +1,33 @@
+{
+  "title": "Poetry",
+  "description": "Find poems and save them to /Poetry. Make typeset books in the web page.",
+  "browse": {
+    "url": "https://poetrydb.org/random/12/title,author",
+    "fields": { "title": "title", "author": "author" },
+    "page_size": 12,
+    "lists": [
+      { "title": "A dozen at random" },
+      { "title": "Short poems (sonnet length)", "url": "https://poetrydb.org/linecount,random/14;12/title,author" },
+      { "title": "William Blake", "url": "https://poetrydb.org/author/William%20Blake/title,author" },
+      { "title": "Emily Dickinson", "url": "https://poetrydb.org/author/Emily%20Dickinson/title,author" },
+      { "title": "Robert Burns", "url": "https://poetrydb.org/author/Robert%20Burns/title,author" },
+      { "title": "John Donne", "url": "https://poetrydb.org/author/John%20Donne/title,author" },
+      { "title": "Paul Laurence Dunbar", "url": "https://poetrydb.org/author/Paul%20Laurence%20Dunbar/title,author" },
+      { "title": "George Herbert", "url": "https://poetrydb.org/author/George%20Herbert/title,author" },
+      { "title": "Gerard Manley Hopkins", "url": "https://poetrydb.org/author/Gerard%20Manley%20Hopkins/title,author" },
+      { "title": "John Keats", "url": "https://poetrydb.org/author/John%20Keats/title,author" },
+      { "title": "Edgar Allan Poe", "url": "https://poetrydb.org/author/Edgar%20Allan%20Poe/title,author" },
+      { "title": "Christina Rossetti", "url": "https://poetrydb.org/author/Christina%20Rossetti/title,author" },
+      { "title": "William Shakespeare", "url": "https://poetrydb.org/author/William%20Shakespeare/title,author" },
+      { "title": "Percy Bysshe Shelley", "url": "https://poetrydb.org/author/Percy%20Bysshe%20Shelley/title,author" },
+      { "title": "Alfred, Lord Tennyson", "url": "https://poetrydb.org/author/Lord%20Alfred%20Tennyson/title,author" },
+      { "title": "Walt Whitman", "url": "https://poetrydb.org/author/Walt%20Whitman/title,author" }
+    ],
+    "search": { "url": "https://poetrydb.org/title/{query}/title,author" }
+  },
+  "download": {
+    "url": "https://poetrydb.org/author,title/{author_enc}:abs;{title_enc}:abs/lines.text",
+    "dest_dir": "/Poetry",
+    "filename": "{title} - {author}.txt"
+  }
+}

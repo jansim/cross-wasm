@@ -102,6 +102,17 @@ appear in the console (`[PCAT]`). Anything that needs Wi-Fi does not work: catal
 sign-in, `plugin.js` in the device's web UI, the job queue and event delivery. Queued events
 are still written to `<plugin>/events.jsonl`, which you can download from the file list.
 
+### Poetry plugin
+
+`plugins/poetry/` is a CrossPoint plugin for reading poems set as verse, with fifteen of them
+included. Use **Load from folder** in the Plugins panel (or drop the folder) and open
+**Browse Files → plugins → poetry → starter** on the device. Its other two parts need Wi-Fi,
+so they only work on a real reader: a card on the reader's Plugins web page that turns poems from
+[PoetryDB](https://poetrydb.org) or pasted ones into a typeset EPUB, and a poem browser under
+**Home → Plugins**. See its [README](plugins/poetry/README.md). `epub.js` does the typesetting and
+explains how the markup suits CrossPoint's layout; after changing it or `tools/poetry/starter.json`,
+run `node tools/poetry/build-starter.js`.
+
 ### GitHub Pages
 
 `.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
@@ -171,7 +182,8 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner
 web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm
-tools/     mkrom.py (packs the ROM ELF), pie_encodings.py
+plugins/   poetry/ (a CrossPoint plugin)
+tools/     mkrom.py (packs the ROM ELF), pie_encodings.py, poetry/ (builds the plugin's starter book)
 ```
 
 ## ROM
