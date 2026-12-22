@@ -116,6 +116,25 @@
   </section>
 </main>
 
+<details class="panel console-panel" id="plugins-panel">
+  <summary><h2>Plugins <span class="count" id="pl-count"></span></h2></summary>
+  <p class="note">Install <a class="link" href="https://github.com/crosspoint-reader/crosspoint-plugin-hub" target="_blank" rel="noopener">CrossPoint community plugins</a>
+    on the emulated SD card (third-party code, not vetted), then open <b>Home → Plugins</b> on the device.
+    The emulator has no Wi-Fi: plugins are listed there, and those without an online catalog show their README, but catalogs stop at the Wi-Fi screen, and sign-in and web pages (<code>plugin.js</code>) don't work.</p>
+  <p class="warn" id="pl-warn" role="status" hidden><span></span> <button id="pl-enable">Turn on</button></p>
+  <div class="row">
+    <input type="search" id="pl-search" placeholder="Search plugins" aria-label="Search plugins">
+    <select id="pl-filter" aria-label="Which plugins to show">
+      <option value="all" selected>All</option>
+      <option value="installed">Installed</option>
+      <option value="updates">Updates</option>
+    </select>
+    <label class="button" for="pick-dir" title="Copy a plugin folder from this computer to the card">Load from folder</label>
+    <button id="pl-reload">Reload catalog</button>
+  </div>
+  <ul class="plugins" id="pl-list"></ul>
+</details>
+
 <details class="panel console-panel" id="console-panel" open>
   <summary><h2>Console <button class="small" id="clear">Clear</button></h2></summary>
   <pre id="console"></pre>
@@ -124,5 +143,6 @@
 <div class="dropping" id="dropping">Drop to load</div>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
+<script src="plugins.js"></script>
 </body>
 </html>

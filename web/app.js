@@ -161,6 +161,7 @@ worker.onmessage = (e) => {
       }
       break;
     }
+    case 'plugins': showPlugins(m); break;   // plugins.js
     case 'download': {
       const url = URL.createObjectURL(new Blob([m.data]));
       const a = document.createElement('a');
@@ -239,12 +240,12 @@ async function handleFiles(list, forceSd = false) {
   const { mapped, plugins } = cardPaths(rest);
   const out = [];
   for (const m of mapped) out.push({ path: m.path, data: await m.file.arrayBuffer() });
-  worker.postMessage({ type: 'files', files: out }, out.map(f => f.data));
+  worker.postMessage({ type: 'files', files: out, plugins: plugins.length > 0 }, out.map(f => f.data));
   const what = plugins.length
     ? `plugin${plugins.length > 1 ? 's' : ''} ${plugins.join(', ')} to /plugins/`
     : `${out.length} file${out.length > 1 ? 's' : ''} to the SD card`;
   toast(`Copied ${what}, restarting`);
-  if (plugins.length) log('[emulator] enable plugins in Settings → Connectivity → Plugins, then open Home → Plugins\n');
+  if (plugins.length) log('[emulator] open Home → Plugins on the device to see them\n');
 }
 
 let dragDepth = 0;

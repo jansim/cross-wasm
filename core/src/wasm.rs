@@ -271,6 +271,13 @@ pub unsafe extern "C" fn xt_sd_read(pp: *const u8, pn: u32) -> i32 {
     with(|m| m.sd_read_file(&path).map(|d| set_buf(d) as i32).unwrap_or(-1), -1)
 }
 
+/// Delete a file or a directory tree; returns 0, or -1 when not found.
+#[no_mangle]
+pub unsafe extern "C" fn xt_sd_remove(pp: *const u8, pn: u32) -> i32 {
+    let path = text(pp, pn);
+    with(|m| if m.sd_remove(&path) { 0 } else { -1 }, -1)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn xt_sd_image(p: *const u8, n: u32) {
     let d = bytes(p, n);

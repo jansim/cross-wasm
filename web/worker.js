@@ -82,6 +82,107 @@ function writeFile(path, data) {
   return r;
 }
 
+// Contents of a file on the card, or null.
+function readFile(path) {
+  const [pp, pn] = put(enc.encode(path));
+  const n = x.xt_sd_read(pp, pn);
+  x.xt_free(pp, pn);
+  return n < 0 ? null : buf(n);
+}
+
+function readJson(path) {
+  const data = readFile(path);
+  if (!data) return null;
+  try {
+    const j = JSON.parse(dec.decode(data));
+    return j && typeof j === 'object' && !Array.isArray(j) ? j : null;
+  } catch { return null; }
+}
+
+// ---- CrossPoint SD-card plugins ------------------------------------------------
+
+// Where the firmware looks for plugin folders; earlier roots win.
+const PLUGIN_ROOTS = ['/.crosspoint/plugins', '/plugins', '/.plugins'];
+const PLUGIN_MARKERS = ['manifest.json', 'plugin.js', 'device.json'];
+const SETTINGS_FILE = '/.crosspoint/settings.json';
+
+// What the loaded firmware's plugin system offers, from the strings in its
+// image: null without one, else the capabilities it advertises to catalogs.
+let pluginSupport = null;
+function findPluginSupport(fw) {
+  const s = new TextDecoder('latin1').decode(fw);
+  if (!s.includes(PLUGIN_ROOTS[0]) || !s.includes('pluginsEnabled')) return null;
+  const caps = /catalog\.[a-z_]+(?:,[a-z0-9_.]+)+/.exec(s);
+  return { capabilities: caps ? caps[0].split(',') : [] };
+}
+
+// The plugin folders on the card, as the firmware would find them.
+function installedPlugins(files) {
+  const found = new Map();
+  for (const root of PLUGIN_ROOTS) {
+    const here = new Map();
+    for (const { path } of files) {
+      if (!path.toLowerCase().startsWith(root + '/')) continue;
+      const [name, file, ...deeper] = path.slice(root.length + 1).split('/');
+      if (!file || name.startsWith('.')) continue;
+      const key = name.toLowerCase();
+      if (!here.has(key)) here.set(key, { name, dir: `${root}/${name}`, markers: new Set() });
+      if (!deeper.length) here.get(key).markers.add(file.toLowerCase());
+    }
+    for (const [key, p] of here) if (!found.has(key)) found.set(key, p);
+  }
+  return [...found.values()].filter(p => PLUGIN_MARKERS.some(m => p.markers.has(m))).map(p => {
+    const manifest = readJson(p.dir + '/manifest.json') || {}, device = readJson(p.dir + '/device.json') || {};
+    const text = (v) => (typeof v === 'string' ? v : '');
+    return {
+      name: p.name,
+      dir: p.dir,
+      title: text(device.title) || text(manifest.title) || p.name,
+      description: text(device.description) || text(manifest.description),
+      version: text(manifest.version),
+      files: [...p.markers],
+    };
+  });
+}
+
+// Turn on Settings → Connectivity → Plugins in the firmware's settings file.
+function enablePlugins() {
+  if (!pluginSupport) return;
+  const s = readJson(SETTINGS_FILE);
+  if (!s && readFile(SETTINGS_FILE)) return;   // unreadable: leave it to the firmware
+  if (s && s.pluginsEnabled === 1) return;
+  if (writeFile(SETTINGS_FILE, enc.encode(JSON.stringify({ ...s, pluginsEnabled: 1 }))) !== 0) {
+    postMessage({ type: 'error', text: 'Could not turn plugins on: ' + bufText() });
+    return;
+  }
+  postMessage({ type: 'console', text: '[emulator] turned on Settings → Connectivity → Plugins\n' });
+}
+
+// Copy a downloaded plugin to the card. An installed one is updated in place,
+// keeping its config.json, as the firmware's Plugin Hub does.
+function installPlugin(name, files) {
+  const old = installedPlugins(listFiles()).find(p => p.name.toLowerCase() === name);
+  const dir = old ? old.dir : `/plugins/${name}`;
+  for (const f of files) {
+    const path = `${dir}/${f.path}`;
+    if (f.path.toLowerCase() === 'config.json' && readFile(path)) continue;
+    if (writeFile(path, new Uint8Array(f.data)) !== 0) {
+      postMessage({ type: 'error', text: `Could not copy ${path}: ${bufText()}` });
+      if (!old) removePath(dir);
+      return false;
+    }
+  }
+  postMessage({ type: 'console', text: `[emulator] ${old ? 'updated' : 'installed'} plugin ${name} in ${dir}/\n` });
+  return true;
+}
+
+function removePath(path) {
+  const [pp, pn] = put(enc.encode(path));
+  const r = x.xt_sd_remove(pp, pn);
+  x.xt_free(pp, pn);
+  return r === 0;
+}
+
 function localUnixTime() {
   const d = new Date();
   return d.getTime() / 1000 - d.getTimezoneOffset() * 60;
@@ -128,6 +229,7 @@ async function load(fw, board) {
     postMessage({ type: 'error', text: 'Could not load firmware: ' + bufText() });
     return;
   }
+  pluginSupport = findPluginSupport(new Uint8Array(fw));
   // Nothing has run yet, so the firmware finds these files when it mounts the card.
   for (const f of files) {
     if (writeFile(f.path, f.data) !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
@@ -167,14 +269,25 @@ function sendConsole() {
   if (n > 0) postMessage({ type: 'console', text: bufText(n) });
 }
 
-function sendFiles() {
-  if (!x || !loaded) return;
+function listFiles() {
   const n = x.xt_sd_list();
-  const files = bufText(n).split('\n').filter(Boolean).map(l => {
+  return bufText(n).split('\n').filter(Boolean).map(l => {
     const [path, size] = l.split('\t');
     return { path, size: +size };
   });
+}
+
+function sendFiles() {
+  if (!x || !loaded) return;
+  const files = listFiles();
   postMessage({ type: 'files', files });
+  const settings = readJson(SETTINGS_FILE);
+  postMessage({
+    type: 'plugins',
+    plugins: installedPlugins(files),
+    support: pluginSupport,
+    enabled: !!(settings && settings.pluginsEnabled),
+  });
 }
 
 function nowCycles() { return x.xt_time() * HZ; }
@@ -295,6 +408,7 @@ onmessage = (e) => {
         if (r !== 0) postMessage({ type: 'error', text: `Could not copy ${f.path}: ${bufText()}` });
         else postMessage({ type: 'console', text: `[emulator] copied ${f.path} (${f.data.byteLength} bytes) to SD card\n` });
       }
+      if (m.plugins) enablePlugins();
       // The firmware caches FAT and directory sectors of the mounted card, so
       // changing the card under it is like swapping cards: restart the device.
       restart();
@@ -316,14 +430,29 @@ onmessage = (e) => {
       if (loaded) { x.xt_sd_format(2048); restart(); sendFiles(); }
       break;
     case 'list': sendFiles(); break;
+    case 'installplugin':
+      if (!loaded) break;
+      if (installPlugin(m.name, m.files)) enablePlugins();
+      restart();
+      sendFiles();
+      break;
+    case 'removeplugin': {
+      if (!loaded) break;
+      // only a folder that is an installed plugin
+      const p = installedPlugins(listFiles()).find(q => q.dir === m.dir);
+      if (p && removePath(p.dir)) {
+        postMessage({ type: 'console', text: `[emulator] removed plugin ${p.name} (${p.dir}/)\n` });
+        restart();
+      } else postMessage({ type: 'error', text: `Could not remove ${m.dir}` });
+      sendFiles();
+      break;
+    }
+    case 'enableplugins':
+      if (loaded) { enablePlugins(); restart(); sendFiles(); }
+      break;
     case 'download': {
-      const [pp, pn] = put(enc.encode(m.path));
-      const n = x.xt_sd_read(pp, pn);
-      x.xt_free(pp, pn);
-      if (n >= 0) {
-        const data = buf(n);
-        postMessage({ type: 'download', path: m.path, data }, [data.buffer]);
-      }
+      const data = readFile(m.path);
+      if (data) postMessage({ type: 'download', path: m.path, data }, [data.buffer]);
       break;
     }
     case 'uart': {

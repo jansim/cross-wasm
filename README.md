@@ -79,12 +79,25 @@ checked in, so you can also serve `web/` without building anything.
 * **Speed:** runs paced to real time; 2×, 4× and "max" are available. Idle time (the firmware
   waiting for input or the panel) is skipped, so an idle device costs almost no CPU.
 
+### Plugins
+
+Open the **Plugins** panel under the SD card to browse CrossPoint's
+[community plugins](https://github.com/crosspoint-reader/crosspoint-plugin-hub), and to install,
+update or remove them. The page downloads a plugin from GitHub straight to the emulated card
+(`/plugins/<name>/`, or the folder where it is already installed; an existing `config.json` is
+kept), turns on **Settings → Connectivity → Plugins** and restarts the device; it is then listed
+in **Home → Plugins**. Plugins the running firmware can't use are marked, going by the plugin
+capabilities found in its image. Community plugins are third-party code that nobody has vetted.
+
+This replaces only the installing part of the firmware's Plugin Hub: with no Wi-Fi in the
+emulator, most plugins can't do their actual work (see below).
+
 ### Developing SD-card plugins
 
 Drop a plugin folder, one containing `manifest.json`, `plugin.js` or `device.json`, and it is
-copied to `/plugins/<name>/`. Dropping it again replaces the files. Then turn on
-**Settings → Connectivity → Plugins** (the setting survives restarts) and open
-**Home → Plugins**. Listing, `README.md` display and `device.json` parsing work, and errors
+copied to `/plugins/<name>/` (or use **Load from folder** in the Plugins panel). Dropping it
+again replaces the files. This also turns on **Settings → Connectivity → Plugins**; open
+**Home → Plugins** to see it. Listing, `README.md` display and `device.json` parsing work, and errors
 appear in the console (`[PCAT]`). Anything that needs Wi-Fi does not work: catalog browsing and
 sign-in, `plugin.js` in the device's web UI, the job queue and event delivery. Queued events
 are still written to `<plugin>/events.jsonl`, which you can download from the file list.
@@ -157,7 +170,7 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   touch.rs     GT911 touch controller (X4 Pro)
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner
-web/       the browser UI (index.html, app.js, worker.js) + esp32s3_rom.bin + xtemu.wasm
+web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm
 tools/     mkrom.py (packs the ROM ELF), pie_encodings.py
 ```
 
