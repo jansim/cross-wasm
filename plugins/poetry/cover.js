@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
   const WIDTH = 480, HEIGHT = 800;
-  const MOON = { x: 240, y: 350, r: 115 };
+  const MOON = { x: 240, y: 325, r: 115 };
   const STARS = 45;
   const TITLE = { y: 610, width: 400, lines: 3 };   // y of its middle
 
@@ -88,7 +88,7 @@
     }
 
     if (random(4) === 0) {   // a shooting star, above the moon
-      const left = 40 + random(WIDTH - 220), top = 50 + random(90), falls = random(2);
+      const left = 40 + random(WIDTH - 220), top = 40 + random(70), falls = random(2);
       for (let i = 0; i <= 140; i++) {   // from the tail to the head
         const r = Math.round(i / 45);
         draw(left + (falls ? i : 140 - i), top + (i >> 1), r, (dx, dy) => dx * dx + dy * dy <= r * r);
