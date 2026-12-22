@@ -1,6 +1,7 @@
 // Runs in a sandboxed iframe (an opaque origin: no access to the emulator page
-// or its site) and makes it look like a page served by the device to the
-// firmware's own plugin host (device/plugin-host.js) and the plugin. Requests to
+// or its site) and makes it look like a page served by the device: to a page of
+// the running firmware's web UI (in web-frame.html), or to the firmware's plugin
+// host (device/plugin-host.js) and a plugin (in plugin-frame.html). Requests to
 // the page's own address go to the emulated device (device-api.js) over a
 // MessagePort; requests elsewhere are ordinary browser requests, so they work
 // only with services that allow other sites (CORS).
@@ -13,6 +14,9 @@
   // Scripts the device serves besides the plugins' own.
   const STATIC = { '/js/jszip.min.js': 'device/jszip.min.js', '/js/epub-optimizer.js': 'device/epub-optimizer.js' };
   let port = null, nextId = 1, only = null;
+  let webUi = false;         // showing a page of the device's web UI, not one plugin's
+  let token = '';            // tells plugins.js which frame a message is from
+  const openPage = (path) => window.parent.postMessage({ open: path, token }, '*');
   const waiting = new Map();
 
   // Path and query of a URL on the device, or null for one elsewhere.
@@ -43,8 +47,10 @@
     if (pathname === '/api/fetch') return fetchToCard(await request.json());
     const m = { method: request.method, url: path, contentType: request.headers.get('Content-Type') || '' };
     if (/^multipart\/form-data/i.test(m.contentType)) {
-      for (const v of (await request.formData()).values()) {
-        if (typeof v !== 'string') { m.file = { name: v.name, data: await v.arrayBuffer() }; break; }
+      m.fields = {};
+      for (const [k, v] of await request.formData()) {
+        if (typeof v === 'string') m.fields[k] = v;
+        else m.file ??= { name: v.name, data: await v.arrayBuffer() };
       }
     } else if (request.method !== 'GET') m.text = await request.text();
     const r = await send(m, m.file ? [m.file.data] : []);
@@ -158,12 +164,20 @@
     }
   };
 
-  // The device's upload socket isn't emulated: plugins fall back to /upload.
+  // The device's upload socket isn't emulated: it fails to connect, and pages fall back to /upload.
   const RealWebSocket = window.WebSocket;
   window.WebSocket = class extends RealWebSocket {
     constructor(url, protocols) {
-      if (new URL(url, home).hostname === new URL(home).hostname) throw new DOMException('no WebSocket on the emulated device', 'SecurityError');
-      super(url, protocols);
+      if (new URL(url, home).hostname !== new URL(home).hostname) { super(url, protocols); return; }
+      const socket = Object.assign(new EventTarget(), { url: String(url), readyState: 0, bufferedAmount: 0, send() {}, close() {} });
+      setTimeout(() => {
+        socket.readyState = 3;
+        for (const e of [new Event('error'), new CloseEvent('close', { code: 1006 })]) {
+          if (typeof socket['on' + e.type] === 'function') socket['on' + e.type](e);
+          socket.dispatchEvent(e);
+        }
+      });
+      return socket;
     }
   };
 
@@ -187,7 +201,7 @@
   function redirect(el, attr, value) {
     const path = devicePath(value);
     if (path === null || !value) return false;
-    const fixed = STATIC[new URL(path, origin).pathname];
+    const fixed = !webUi && STATIC[new URL(path, origin).pathname];
     if (fixed) setAttribute.call(el, attr, new URL(fixed, home).href);
     else blobUrl(path).then(url => setAttribute.call(el, attr, url), () => el.dispatchEvent(new Event('error')));
     return true;
@@ -201,30 +215,43 @@
     };
   }
   // The same for images that arrive as HTML
-  new MutationObserver((changes) => {
+  const images = new MutationObserver((changes) => {
     for (const { addedNodes } of changes) for (const n of addedNodes) {
       if (n.nodeType !== 1) continue;
       for (const img of [n, ...n.querySelectorAll('img[src]')]) {
         if (img instanceof HTMLImageElement && img.hasAttribute('src')) redirect(img, 'src', img.getAttribute('src'));
       }
     }
-  }).observe(document, { childList: true, subtree: true });
+  });
 
-  // Links: device files download, other device pages don't exist here, and
-  // everything else opens in a new tab.
-  window.addEventListener('click', async (e) => {
+  // Links: device files download, other device pages open in the web UI (a
+  // plugin's own page has none), and everything else opens in a new tab.
+  async function followLink(e) {
     const a = e.target.closest && e.target.closest('a[href]');
     if (!a || e.defaultPrevented || /^(#|blob:|data:|javascript:|mailto:)/i.test(a.getAttribute('href'))) return;
     const path = devicePath(a.href);
     if (path === null) { a.target = '_blank'; a.rel = 'noopener'; return; }
     e.preventDefault();
-    if (!/^\/(download|plugin)\?/.test(path)) return;
+    if (!/^\/(download|plugin)\?/.test(path)) {
+      if (webUi) openPage(path);
+      return;
+    }
     const q = new URL(path, origin).searchParams, link = document.createElement('a');
     try { link.href = await blobUrl(path); } catch { return; }
     link.download = a.download || (q.get('path') || q.get('file') || 'download').split('/').pop();
     link.click();
-  });
-  window.addEventListener('submit', (e) => { if (devicePath(e.target.action) !== null) e.preventDefault(); });
+  }
+  function stopSubmit(e) {
+    const { target: form, submitter } = e;
+    const method = (submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || '';
+    if (method.toLowerCase() !== 'dialog' && devicePath(form.action) !== null) e.preventDefault();
+  }
+  function watchDocument() {
+    images.observe(document, { childList: true, subtree: true });
+    window.addEventListener('click', followLink);
+    window.addEventListener('submit', stopSubmit);
+  }
+  watchDocument();
   window.open = (url, ...rest) => (url && devicePath(url) !== null ? null : realOpen(url, ...rest));
 
   // ---- storage ---------------------------------------------------------------------
@@ -243,19 +270,56 @@
     };
   }
 
+  // ---- the device's web UI ------------------------------------------------------------
+
+  // Turn this document into a page of the firmware's.
+  async function showPage(page) {
+    const r = await deviceFetch(page, new Request(origin + page));
+    let html = await r.text();
+    if (!r.ok) { document.body.textContent = html; return; }
+    // What the page loads by URL, from the firmware too. Forks may lack some.
+    const url = /\b(src|href)="(\/[\w./-]+\.(?:js|css|svg)(?:\?[^"#]*)?)"/g;
+    const urls = new Map();
+    for (const [, , path] of html.matchAll(url)) urls.set(path, '');
+    await Promise.all([...urls.keys()].map(async (path) => {
+      try { urls.set(path, await blobUrl(path)); } catch { /* not in this firmware */ }
+    }));
+    html = html.replace(url, (whole, attr, path) => (urls.get(path) ? `${attr}="${urls.get(path)}"` : whole));
+    // A sandboxed page may not <use> icons from another file: put them in this one.
+    const icons = /\/assets\/icons\.svg#/g;
+    if (icons.test(html)) {
+      const sprite = (await (await fetch('/assets/icons.svg')).text()).replace('<svg', '<svg style="display:none"');
+      html = html.replace(icons, '#').replace(/<body\b[^>]*>/i, (body) => body + sprite);
+    }
+    // The page reloads itself after changes; this address is not on the site, so open it anew.
+    document.open();          // drops the listeners
+    watchDocument();
+    window.addEventListener('pagehide', () => openPage(page));
+    document.write(html);
+    document.close();
+  }
+
   // ---- start -----------------------------------------------------------------------
 
   window.addEventListener('message', function start(e) {
     if (e.source !== window.parent || !e.ports[0]) return;
     window.removeEventListener('message', start);
-    const { name, mount } = e.data;
+    const { name, mount, page } = e.data;
+    webUi = !!page;
+    token = e.data.token;
     port = e.ports[0];
     port.onmessage = ({ data: m }) => {
       if (m.storage) {
         Object.defineProperty(window, 'localStorage', { value: storage(m.storage, (s) => port.postMessage({ storage: s })) });
         Object.defineProperty(window, 'sessionStorage', { value: storage({}, () => {}) });
         // the address the device serves the page at, which some plugins look at
-        try { history.replaceState(null, '', mount === 'files' ? '/files' : '/plugins'); } catch { /* keep ours */ }
+        try { history.replaceState(null, '', page || (mount === 'files' ? '/files' : '/plugins')); } catch { /* keep ours */ }
+        if (page) {
+          // a sandboxed page has no cookies; the device sets this one
+          Object.defineProperty(document, 'cookie', { value: `cpPlugins=${m.plugins ? 1 : 0}`, writable: true });
+          showPage(page);
+          return;
+        }
         only = name;
         loadPlugins(mount);
         return;

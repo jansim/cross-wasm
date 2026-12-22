@@ -131,6 +131,9 @@ worker.onmessage = (e) => {
       for (const n of [...held]) press(n, false);
       board = m.board;
       setLoaded();
+      $('web-ui').disabled = !m.webUi;
+      $('web-ui').title = m.webUi ? 'Open the pages the device serves to a browser: File Manager, Settings, Fonts, Plugins'
+        : 'The running firmware has no web UI the emulator can show';
       showBoard();
       toast(`Firmware loaded as ${board === X4PRO ? 'X4 Pro' : 'X4 Classic'}, booting…`);
       break;
