@@ -1,13 +1,13 @@
 {
   "name": "poetry",
   "title": "Poetry",
-  "description": "Find poems and read them set as verse: line breaks, indents and stanzas kept.",
+  "description": "Find poems, or take them out of an EPUB, and read them set as verse: line breaks, indents and stanzas kept.",
   "author": "jansim",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compatibility": {
     "firmware_family": ["crosspoint"],
     "plugin_api_min": 1,
     "requires": ["catalog.lists", "catalog.encoded_item_fields"]
   },
-  "files": ["manifest.json", "device.json", "plugin.js", "epub.js", "starter.epub", "README.md"]
+  "files": ["manifest.json", "device.json", "plugin.js", "epub.js", "import.js", "starter.epub", "README.md"]
 }

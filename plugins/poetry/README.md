@@ -11,6 +11,9 @@ MAKE A BOOK (best looking)
 3. Search by poet, title or words, or paste a poem of your own, and add what you like.
 4. Press "Save to the reader". The book is in the Poetry folder and in the Library.
 
+FIX A BOOK YOU HAVE
+On the same page, drop an EPUB of poems on the Poetry card. It takes the poems out, leaves the book's own typesetting behind, and ticks what looks like a poem. Open one to check its lines. If poems are cut or run together, choose another way to divide the book. Add them, press Shuffle if you want a random order, and save. Your original file is not changed. Copy-protected books cannot be read.
+
 ON THE READER ALONE
 Home > Plugins > Poetry lists poets and random poems over Wi-Fi, and can search titles. A poem is saved to the Poetry folder as a plain text file. It keeps its lines but has no typesetting, and its first line is the word "lines".
 

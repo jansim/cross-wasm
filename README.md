@@ -108,9 +108,11 @@ are still written to `<plugin>/events.jsonl`, which you can download from the fi
 included. Use **Load from folder** in the Plugins panel (or drop the folder) and open
 **Browse Files → plugins → poetry → starter** on the device. Its other two parts need Wi-Fi,
 so they only work on a real reader: a card on the reader's Plugins web page that turns poems from
-[PoetryDB](https://poetrydb.org) or pasted ones into a typeset EPUB, and a poem browser under
+[PoetryDB](https://poetrydb.org), an existing EPUB or pasted text into a typeset (and, if you like,
+shuffled) EPUB, and a poem browser under
 **Home → Plugins**. See its [README](plugins/poetry/README.md). `epub.js` does the typesetting and
-explains how the markup suits CrossPoint's layout; after changing it or `tools/poetry/starter.json`,
+explains how the markup suits CrossPoint's layout; `import.js` takes poems out of an EPUB by
+laying it out in the browser and measuring where the lines are; after changing it or `tools/poetry/starter.json`,
 run `node tools/poetry/build-starter.js`.
 
 ### GitHub Pages
