@@ -79,6 +79,23 @@ checked in, so you can also serve `web/` without building anything.
 * **Speed:** runs paced to real time; 2×, 4× and "max" are available. Idle time (the firmware
   waiting for input or the panel) is skipped, so an idle device costs almost no CPU.
 
+### Web UI
+
+**Web UI** under the device opens the pages it serves to a browser during **File Transfer**: File
+Manager, Settings, Fonts and, once plugins are on, Plugins. They are the running firmware's own, read from its
+image, so they match its version; CrossPoint, CrossInk and CrossPlay have them (Witchhunt and the stock
+firmware don't, in a form the page can use). The emulated device has no Wi-Fi, so its web server doesn't
+run: `web/device-api.js` answers the pages' requests from the emulated card instead. As with plugins' pages
+below, the device is paused until you close the page, and restarts if the card changed.
+What differs from a device:
+
+* Settings come from the settings file on the card, with the names and options of the CrossPoint version
+  noted in `web/device-settings.js`. For forks, whose options can differ, the page lists the stored values
+  under their names in the file. KOReader sync and the dictionary aren't listed.
+* Wi-Fi networks and OPDS servers can't be saved, and features only a fork has, such as CrossInk's
+  status bar editor, don't load.
+* No WebDAV, and nothing outside the page can reach the API.
+
 ### Plugins
 
 Open the **Plugins** panel under the SD card to browse CrossPoint's
@@ -89,8 +106,21 @@ kept), turns on **Settings → Connectivity → Plugins** and restarts the devic
 in **Home → Plugins**. Plugins the running firmware can't use are marked, going by the plugin
 capabilities found in its image. Community plugins are third-party code that nobody has vetted.
 
-This replaces only the installing part of the firmware's Plugin Hub: with no Wi-Fi in the
-emulator, most plugins can't do their actual work (see below).
+**Open page** runs an installed plugin's web page (`plugin.js`), as the device's web UI would. The page
+runs in a sandboxed iframe that can reach the emulated card but not the emulator page or its site;
+the device is paused until you close it, and restarts if the plugin changed the card. The firmware's
+own plugin host (`web/device/`) runs there on an emulated version of the device's web API
+(`web/device-api.js`): files, settings, `relay`, `fetchToSd`, `writeFile` and basic `crypto`.
+What differs from a device:
+
+* `relay` and `fetchToSd` are requests from your browser, so services that don't allow other sites
+  (CORS) can't be reached, and headers such as `Cookie` are not sent. The page names the services
+  that didn't answer. Redirects are followed.
+* Missing: the RSA and PKCS#12 `crypto` operations, protected books' keys, the upload
+  WebSocket (plugins fall back to `/upload`), and the settings `dictionaryName`, `language` and KOReader sync's.
+* `localStorage` lasts, like the card, until the emulator is closed or reloaded. As on a device, all pages share it.
+
+The device itself has no Wi-Fi, so on-screen catalogs and sign-in stop at its Wi-Fi screen.
 
 ### Developing SD-card plugins
 
@@ -98,23 +128,25 @@ Drop a plugin folder, one containing `manifest.json`, `plugin.js` or `device.jso
 copied to `/plugins/<name>/` (or use **Load from folder** in the Plugins panel). Dropping it
 again replaces the files. This also turns on **Settings → Connectivity → Plugins**; open
 **Home → Plugins** to see it. Listing, `README.md` display and `device.json` parsing work, and errors
-appear in the console (`[PCAT]`). Anything that needs Wi-Fi does not work: catalog browsing and
-sign-in, `plugin.js` in the device's web UI, the job queue and event delivery. Queued events
+appear in the console (`[PCAT]`); **Open page** in the Plugins panel runs `plugin.js`. Anything the
+device does over Wi-Fi does not work: catalog browsing and sign-in on its screen, the job queue
+and event delivery. Queued events
 are still written to `<plugin>/events.jsonl`, which you can download from the file list.
 
 ### Poetry plugin
 
-`plugins/poetry/` is a CrossPoint plugin for reading poems set as verse, with fifteen of them
-included. Use **Load from folder** in the Plugins panel (or drop the folder) and open
-**Browse Files → plugins → poetry → starter** on the device. Its other two parts need Wi-Fi,
-so they only work on a real reader: a card on the reader's Plugins web page that turns poems from
-[PoetryDB](https://poetrydb.org), an existing EPUB or pasted text into a typeset (and, if you like,
-shuffled) EPUB, and a poem browser under
-**Home → Plugins**. See its [README](plugins/poetry/README.md). `cover.js` draws the
-cover, `epub.js` does the typesetting and explains how the markup suits CrossPoint's layout; `import.js` takes poems out of an EPUB by
-laying it out in the browser and measuring where the lines are; `library.js` keeps 30 random poems
-and the favorites, which it reads from the bookmarks made on the reader; after changing it or `tools/poetry/starter.json`,
-run `node tools/poetry/build-starter.js` (needs Playwright).
+`plugins/poetry/` is a CrossPoint plugin for reading poems set as verse. Add it with **Load from
+folder** in the Plugins panel (or drop the folder). **Open page** there shows its web page, which keeps
+30 random poems and your favorites on the card and makes books from
+[PoetryDB](https://poetrydb.org), an existing EPUB or pasted text. The books are in
+**Browse Files → Poetry** on the device. Taking poems out of an EPUB needs a real reader: the emulator's
+sandbox keeps the page from measuring the book's layout. See its [README](plugins/poetry/README.md) for how to use it.
+
+* `cover.js` draws the cover and `epub.js` sets the poems; it explains how the markup suits CrossPoint's layout.
+* `import.js` takes poems out of an EPUB by laying it out in the browser and measuring where the lines are.
+* `library.js` keeps the random poems and the favorites, which it reads from the bookmarks made on the reader.
+* `starter.epub` holds fifteen poems. After changing the typesetting or `tools/poetry/starter.json`, run
+  `node tools/poetry/build-starter.js` (needs Playwright).
 
 ### GitHub Pages
 
@@ -140,8 +172,7 @@ cargo build --release
 page does; `home` is the X4 Pro Home key); `--tap t:x:y[:secs]` touches the X4 Pro screen at panel
 pixel (x, y) of the 800×480 panel; `--board x4c|x4pro` overrides the device detected from the firmware;
 `--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM; `--sd-out dir` copies the SD card's files to a folder at
-the end;
-`--flash-out flash.bin` writes the 16 MB flash at the end (it can be run again as a firmware);
+the end; `--flash-out flash.bin` writes the 16 MB flash at the end (it can be run again as a firmware);
 `--skip-setup` marks the stock firmware's first-run setup as done before booting;
 `--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
 seconds; `--unknown` logs unhandled MMIO; `--itrace N`/`--ctrace core:cycle:count` trace
@@ -185,7 +216,8 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
   touch.rs     GT911 touch controller (X4 Pro)
   machine.rs   two cores + scheduler           wasm.rs    browser exports
 cli/       native runner
-web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm
+web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm;
+           web UI and plugins' web pages (web-frame.html, plugin-frame.*, device-*.js, device/)
 plugins/   poetry/ (a CrossPoint plugin)
 tools/     mkrom.py (packs the ROM ELF), pie_encodings.py, poetry/ (builds the plugin's starter book)
 ```

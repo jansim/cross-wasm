@@ -210,6 +210,7 @@
     document.body.appendChild(frame);
     try {
       await ready;
+      if (!frame.contentDocument) throw new Error('this needs the web page of a real reader, as the emulator isolates plugins');
       const lines = [];
       for (const [i, name] of book.spine.entries()) {
         onProgress(i + 1, book.spine.length);

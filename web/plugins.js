@@ -1,5 +1,6 @@
 // The Plugins panel: browses CrossPoint's community plugin catalog and puts
 // plugins on the emulated SD card, as the firmware's Plugin Hub does over Wi-Fi.
+// Also shows the device's web UI and plugins' web pages.
 // Shares the page's globals ($, worker, log, toast, loaded) with app.js.
 'use strict';
 
@@ -104,6 +105,70 @@ function removePlugin(p) {
   }
 }
 
+// ---- web pages -----------------------------------------------------------------
+
+// Shows a page the device would serve to a browser: one of the running firmware's
+// web UI, {page: '/files?path=/Books'}, or an installed plugin's own (plugin.js),
+// {plugin}. It runs in a sandboxed iframe, without access to this page or its
+// site: all it gets is a port to the emulated device's web API in the worker.
+// The device is paused until the page is closed.
+let openedPage = null;
+let pageToken = '';      // names the open frame in its messages: one being unloaded has no e.source
+const blockedHosts = new Set();
+function openPage(target) {
+  const { plugin, page } = openedPage = target;
+  blockedHosts.clear();
+  $('pg-blocked').hidden = true;
+  $('pg-title').textContent = plugin ? plugin.title : 'Device web UI';
+  $('pg-note').textContent = plugin ? 'Third-party page, sandboxed. The device is paused.'
+    : 'The running firmware\'s own pages. The device is paused, and restarts on close if the card changed.';
+  if (!$('device-page').open) $('device-page').showModal();
+  const token = pageToken = crypto.randomUUID();
+  const frame = document.createElement('iframe');
+  frame.sandbox = 'allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox';
+  frame.allow = 'clipboard-write';
+  frame.title = plugin ? `${plugin.title} web page` : 'Device web UI';
+  frame.src = plugin ? 'plugin-frame.html' : 'web-frame.html';
+  let started = false;
+  frame.onload = () => {
+    if (started) {
+      // a plugin reloading its page: start over. The web UI's ask for it (below),
+      // and also load a second time when they replace the frame's document.
+      if (plugin) openPage(target);
+      return;
+    }
+    started = true;
+    const { port1, port2 } = new MessageChannel();
+    worker.postMessage({ type: 'hostpage', name: plugin && plugin.name, port: port1 }, [port1]);
+    // '*': a sandboxed page has no origin to name
+    frame.contentWindow.postMessage(plugin ? { name: plugin.name, mount: plugin.mount } : { page, token }, '*', [port2]);
+  };
+  $('pg-frame').replaceChildren(frame);
+}
+
+// A page of the web UI going to another one, or reloading.
+window.addEventListener('message', (e) => {
+  if (!openedPage || !openedPage.page || !e.data || e.data.token !== pageToken) return;
+  const page = e.data.open;
+  if (typeof page === 'string' && /^\/(?!\/)/.test(page)) openPage({ page });
+});
+
+function showBlocked(host) {
+  if (!openedPage) return;
+  blockedHosts.add(host);
+  $('pg-blocked').textContent = `No answer from ${[...blockedHosts].join(', ')}: the service doesn't accept requests from a web page, ` +
+    'or can\'t be reached. A real device can still use it.';
+  $('pg-blocked').hidden = false;
+}
+
+$('device-page').addEventListener('close', () => {
+  openedPage = null;
+  $('pg-frame').replaceChildren();
+  worker.postMessage({ type: 'unhostpage' });
+});
+$('pg-close').onclick = () => $('device-page').close();
+$('web-ui').onclick = () => openPage({ page: '/' });
+
 // ---- list ----------------------------------------------------------------------
 
 function el(tag, className, text) {
@@ -140,6 +205,12 @@ function pluginRow({ entry, local, update }) {
     if (!loaded) b.title = 'Load a firmware first';
     b.onclick = () => installPlugin(entry);
     actions.append(b);
+  }
+  if (local && local.files.includes('plugin.js')) {
+    const b = el('button', 'button primary', 'Open page');
+    b.title = 'Open the plugin\'s web page, as the device would serve it';
+    b.onclick = () => openPage({ plugin: local });
+    actions.prepend(b);
   }
   if (local) {
     const b = el('button', '', 'Remove');

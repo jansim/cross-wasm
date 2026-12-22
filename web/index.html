@@ -69,6 +69,7 @@
     <div class="controls">
       <button id="reset" disabled>Restart</button>
       <button id="pause" disabled>Pause</button>
+      <button id="web-ui" disabled>Web UI</button>
       <label>Speed
         <select id="speed">
           <option value="1" selected>1×</option>
@@ -120,7 +121,8 @@
   <summary><h2>Plugins <span class="count" id="pl-count"></span></h2></summary>
   <p class="note">Install <a class="link" href="https://github.com/crosspoint-reader/crosspoint-plugin-hub" target="_blank" rel="noopener">CrossPoint community plugins</a>
     on the emulated SD card (third-party code, not vetted), then open <b>Home → Plugins</b> on the device.
-    The emulator has no Wi-Fi: plugins are listed there, and those without an online catalog show their README, but catalogs stop at the Wi-Fi screen, and sign-in and web pages (<code>plugin.js</code>) don't work.</p>
+    <b>Open page</b> runs an installed plugin's web page (<code>plugin.js</code>) here; the device pauses meanwhile.
+    Services that don't accept requests from a web page can't be reached from it. The device itself has no Wi-Fi, so its on-screen catalogs and sign-in stop at the Wi-Fi screen.</p>
   <p class="warn" id="pl-warn" role="status" hidden><span></span> <button id="pl-enable">Turn on</button></p>
   <div class="row">
     <input type="search" id="pl-search" placeholder="Search plugins" aria-label="Search plugins">
@@ -139,6 +141,12 @@
   <summary><h2>Console <button class="small" id="clear">Clear</button></h2></summary>
   <pre id="console"></pre>
 </details>
+
+<dialog class="device-page" id="device-page" aria-labelledby="pg-title">
+  <div class="bar"><h2 id="pg-title"></h2><span class="note" id="pg-note"></span><button id="pg-close">Close</button></div>
+  <p class="warn" id="pg-blocked" role="status" hidden></p>
+  <div class="frame" id="pg-frame"></div>
+</dialog>
 
 <div class="dropping" id="dropping">Drop to load</div>
 <div class="toast" id="toast"></div>

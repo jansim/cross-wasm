@@ -131,6 +131,9 @@ worker.onmessage = (e) => {
       for (const n of [...held]) press(n, false);
       board = m.board;
       setLoaded();
+      $('web-ui').disabled = !m.webUi;
+      $('web-ui').title = m.webUi ? 'Open the pages the device serves to a browser: File Manager, Settings, Fonts, Plugins'
+        : 'The running firmware has no web UI the emulator can show';
       showBoard();
       toast(`Firmware loaded as ${board === X4PRO ? 'X4 Pro' : 'X4 Classic'}, booting…`);
       break;
@@ -162,6 +165,7 @@ worker.onmessage = (e) => {
       break;
     }
     case 'plugins': showPlugins(m); break;   // plugins.js
+    case 'pluginblocked': showBlocked(m.host); break;
     case 'download': {
       const url = URL.createObjectURL(new Blob([m.data]));
       const a = document.createElement('a');
@@ -546,7 +550,7 @@ for (const b of document.querySelectorAll('[data-btn]')) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest('input, select, textarea, dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   const name = keyName(e.key);
   if (!name) return;
   e.preventDefault();
