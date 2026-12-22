@@ -522,6 +522,62 @@ impl Fat {
         }
     }
 
+    /// The first cluster of a directory; None when there is no such directory.
+    fn dir_cluster(&self, disk: &Disk, path: &str) -> Option<u32> {
+        let mut dir = self.root;
+        for d in path.split('/').filter(|s| !s.is_empty()) {
+            match self.find(disk, dir, d) {
+                Some((attr, cl, _)) if attr & 0x10 != 0 => dir = cl,
+                _ => return None,
+            }
+        }
+        Some(dir)
+    }
+
+    /// Entries of one directory: (name, size, is a directory).
+    pub fn list_dir(&self, disk: &Disk, path: &str) -> Option<Vec<(String, u32, bool)>> {
+        let dir = self.dir_cluster(disk, path)?;
+        let ents = self.entries(disk, dir).into_iter().filter(|e| e.0 != "." && e.0 != "..");
+        Some(ents.map(|(name, attr, _, size, _)| (name, size, attr & 0x10 != 0)).collect())
+    }
+
+    /// Create a directory and its missing parents; true when it exists afterwards.
+    pub fn mkdir(&mut self, disk: &mut Disk, path: &str) -> bool {
+        let mut dir = self.root;
+        for d in path.split('/').filter(|s| !s.is_empty()) {
+            match self.mkdir_in(disk, dir, d) {
+                Some(c) => dir = c,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// Delete a file, or a directory with everything in it. False when there is no such path.
+    pub fn remove(&mut self, disk: &mut Disk, path: &str) -> bool {
+        let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let Some((name, dirs)) = parts.split_last() else { return false };
+        let Some(dir) = self.dir_cluster(disk, &dirs.join("/")) else { return false };
+        let Some((attr, cl, _)) = self.find(disk, dir, name) else { return false };
+        if attr & 0x10 != 0 {
+            self.empty_dir(disk, cl, 0);
+        }
+        self.delete_in(disk, dir, name);
+        true
+    }
+
+    fn empty_dir(&mut self, disk: &mut Disk, dir: u32, depth: u32) {
+        for (name, attr, cl, _, _) in self.entries(disk, dir) {
+            if name == "." || name == ".." {
+                continue;
+            }
+            if attr & 0x10 != 0 && depth < 16 {
+                self.empty_dir(disk, cl, depth + 1);
+            }
+            self.delete_in(disk, dir, &name);
+        }
+    }
+
     /// All files: (path, size).
     pub fn list(&self, disk: &Disk) -> Vec<(String, u32)> {
         let mut out = vec![];
@@ -610,5 +666,41 @@ mod tests {
         assert!(l.contains(&("/books/A long book name.epub".to_string(), 100_000)));
         assert_eq!(f.read_file(&d, "/books/A long book name.epub").unwrap(), data);
         assert_eq!(f.read_file(&d, "/README.TXT").unwrap(), b"hi");
+    }
+
+    #[test]
+    fn directories() {
+        let mut d = Disk::new(1 << 22);
+        mkfs(&mut d, "CROSSPOINT");
+        let mut f = Fat::open(&d).unwrap();
+        assert!(f.mkdir(&mut d, "/a/New folder"));
+        assert!(f.mkdir(&mut d, "/a/New folder"));
+        f.write_file(&mut d, "/a/file.txt", b"hi").unwrap();
+        assert!(!f.mkdir(&mut d, "/a/file.txt/x"));
+        let want = vec![("New folder".to_string(), 0, true), ("file.txt".to_string(), 2, false)];
+        assert_eq!(f.list_dir(&d, "/a").unwrap(), want);
+        assert_eq!(f.list_dir(&d, "/a/New folder").unwrap(), vec![]);
+        assert_eq!(f.list_dir(&d, "/").unwrap().len(), 1);
+        assert!(f.list_dir(&d, "/a/file.txt").is_none());
+    }
+
+    #[test]
+    fn remove_tree() {
+        let mut d = Disk::new(1 << 22);
+        mkfs(&mut d, "CROSSPOINT");
+        let mut f = Fat::open(&d).unwrap();
+        let used = |f: &Fat, d: &Disk| (2..200).filter(|&c| f.get(d, c) != 0).count();
+        f.write_file(&mut d, "/plugins/keep/manifest.json", b"{}").unwrap();
+        let before = used(&f, &d);
+        f.write_file(&mut d, "/plugins/gone/manifest.json", b"{}").unwrap();
+        f.write_file(&mut d, "/plugins/gone/icons/a long icon name.pbm", &[1; 9000]).unwrap();
+        assert!(f.remove(&mut d, "/plugins/gone"));
+        assert_eq!(f.list(&d), vec![("/plugins/keep/manifest.json".to_string(), 2)]);
+        assert_eq!(used(&f, &d), before, "clusters are freed");
+        assert!(!f.remove(&mut d, "/plugins/gone"));
+        assert!(!f.remove(&mut d, "/"));
+        // the name can be used again
+        f.write_file(&mut d, "/plugins/gone/manifest.json", b"new").unwrap();
+        assert_eq!(f.read_file(&d, "/plugins/gone/manifest.json").unwrap(), b"new");
     }
 }

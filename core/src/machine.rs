@@ -429,6 +429,24 @@ impl Machine {
         crate::fat::Fat::open(disk)?.read_file(disk, path)
     }
 
+    /// Entries of one directory of the card: (name, size, is a directory).
+    pub fn sd_list_dir(&self, path: &str) -> Option<Vec<(String, u32, bool)>> {
+        let disk = self.sys.p.sd.disk.as_ref()?;
+        crate::fat::Fat::open(disk)?.list_dir(disk, path)
+    }
+
+    /// Create a directory and its missing parents; true when it exists afterwards.
+    pub fn sd_mkdir(&mut self, path: &str) -> bool {
+        let Some(disk) = self.sys.p.sd.disk.as_mut() else { return false };
+        crate::fat::Fat::open(disk).is_some_and(|mut f| f.mkdir(disk, path))
+    }
+
+    /// Delete a file or a directory tree; false when there is no such path.
+    pub fn sd_remove(&mut self, path: &str) -> bool {
+        let Some(disk) = self.sys.p.sd.disk.as_mut() else { return false };
+        crate::fat::Fat::open(disk).is_some_and(|mut f| f.remove(disk, path))
+    }
+
     /// Set the RTC to a Unix time (seconds).
     pub fn set_time(&mut self, unix: i64) {
         let now = (self.sys.p.cycles / crate::periph::CPU_HZ) as i64;
