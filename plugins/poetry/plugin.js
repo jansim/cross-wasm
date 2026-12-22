@@ -130,6 +130,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     s.onerror = () => reject(new Error(`could not load ${file}`));
     document.body.appendChild(s);
   });
+  await load('cover.js', 'poetryCover');
   const { buildEpub, typeset, tidy, fileName, stanzas } = await load('epub.js', 'PoetryEpub');
   const { readEpub, unzip, MODES } = await load('import.js', 'PoetryImport');
   const { createLibrary } = await load('library.js', 'PoetryLibrary');

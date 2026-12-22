@@ -2,6 +2,7 @@
 // browser and by tools/poetry/build-starter.js in Node.
 (function (root) {
   'use strict';
+  const drawCover = typeof require === 'function' ? require('./cover.js') : root.poetryCover;
 
   // What the reader does with verse, and so how a poem is marked up:
   // - Each line is a <p> of its own, so that a line too long for the screen
@@ -105,8 +106,8 @@ ${body}</body>
       return b;
     };
     const DATE = 0x21;   // 1980-01-01, so the same poems give the same file
-    for (const [name, text] of files) {
-      const n = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+    for (const [name, content] of files) {
+      const n = enc.encode(name), data = typeof content === 'string' ? enc.encode(content) : content, crc = crc32(data);
       const head = record(30, [[0, 4, 0x04034b50], [4, 2, 20], [6, 2, 0x800], [12, 2, DATE], [14, 4, crc],
         [18, 4, data.length], [22, 4, data.length], [26, 2, n.length]]);
       const entry = record(46, [[0, 4, 0x02014b50], [4, 2, 20], [6, 2, 20], [8, 2, 0x800], [14, 2, DATE], [16, 4, crc],
@@ -153,11 +154,13 @@ ${body}</body>
 <dc:creator>${x(creator)}</dc:creator>
 <dc:language>en</dc:language>
 <meta property="dcterms:modified">${modified.toISOString().slice(0, 19)}Z</meta>
+<meta name="cover" content="cover"/>
 </metadata>
 <manifest>
 <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
 <item id="css" href="style.css" media-type="text/css"/>
+<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>
 ${docs.map((d, i) => `<item id="d${i}" href="${d.file}" media-type="application/xhtml+xml"/>`).join('\n')}
 </manifest>
 <spine toc="ncx">
@@ -183,6 +186,7 @@ ${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>
       ['OEBPS/nav.xhtml', nav],
       ['OEBPS/toc.ncx', ncx],
       ['OEBPS/style.css', CSS],
+      ['OEBPS/cover.png', drawCover(crc32)],
       ...files,
     ]);
     const size = (text) => new TextEncoder().encode(text).length;
