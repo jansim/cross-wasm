@@ -44,7 +44,7 @@ CrossPoint.registerPlugin(async (container, api) => {
         <button class="action-btn" type="button" data-id="refresh" disabled>Refresh</button>
         <select data-id="source" aria-label="Draw from"><option value="">From PoetryDB</option></select>
         <select data-id="length" aria-label="Length">
-          <option value="40">Up to 40 lines</option><option value="100" selected>Up to 100 lines</option><option value="">Any length</option>
+          <option value="40">Up to 40 lines</option><option value="100">Up to 100 lines</option><option value="250" selected>Up to 250 lines</option>
         </select>
       </div>
       <h3>Favorites and ratings</h3>
@@ -253,7 +253,7 @@ CrossPoint.registerPlugin(async (container, api) => {
   for (const id of ['show', 'order']) $(id).onchange = showLibrary;
   $('filter').oninput = showLibrary;
   $('refresh').onclick = () => withLibrary('random-status', 'Getting new poems…', () => library.refresh({
-    maxLines: +$('length').value || Infinity,
+    maxLines: +$('length').value,
     draw: () => query('random/15/title,author,lines'),   // few at a time, as the reader relays only small answers
   }));
   $('source').onchange = () => withLibrary('random-status', 'Saving…', () => library.chooseSource($('source').value));

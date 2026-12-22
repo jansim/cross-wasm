@@ -14,6 +14,7 @@
   const LIBRARY = 'library.json', SOURCE = 'random-source.json';
   const FAVORITES = 'Favorite Poems.epub', RANDOM = 'Random Poems.epub';
   const RANDOM_COUNT = 30;
+  const MAX_LINES = 250;   // of a random poem
   const MARKS = '/.crosspoint/bookmarks';
   const MARKS_LIMIT = 48000;   // the reader loads no more than 50,000 bytes of bookmarks
   const SEEN_LIMIT = 3000;
@@ -234,7 +235,7 @@
 
     // Replaces the random poems. draw() gives some random poems, and is called until
     // there are enough that are new and not longer than maxLines.
-    async function refresh({ maxLines = Infinity, draw }) {
+    async function refresh({ maxLines = MAX_LINES, draw }) {
       const picked = new Map(), spare = new Map(), seen = new Set(lib.seen);
       let source = null;
       if (lib.source) {
