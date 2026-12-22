@@ -1,17 +1,11 @@
 // Draws the cover of a book: a night sky with the moon as it was when the book was
-// made, stars that differ from book to book and, if wanted, the date. It is a PNG in pure black and white, at the size of the
+// made, stars that differ from book to book and, on some, a shooting star. It is a PNG in pure black and white, at the size of the
 // reader's screen, so nothing needs dithering or scaling on e-ink.
 (function (root) {
   'use strict';
   const WIDTH = 480, HEIGHT = 800;
-  const MOON = { x: 240, y: 300, r: 115 };
+  const MOON = { x: 240, y: 350, r: 115 };
   const STARS = 45;
-  const DATE = { y: 650, dot: 5 };   // each dot of a digit is a square of this many pixels
-  const DIGITS = {   // 5 by 7 dots, a row to a number
-    0: [14, 17, 17, 17, 17, 17, 14], 1: [4, 12, 4, 4, 4, 4, 14], 2: [14, 17, 1, 2, 4, 8, 31], 3: [14, 17, 1, 6, 1, 17, 14],
-    4: [2, 6, 10, 18, 31, 2, 2], 5: [31, 16, 30, 1, 1, 17, 14], 6: [6, 8, 16, 30, 17, 17, 14], 7: [31, 1, 2, 4, 8, 8, 8],
-    8: [14, 17, 17, 14, 17, 17, 14], 9: [14, 17, 17, 15, 1, 2, 12], '.': [0, 0, 0, 0, 0, 12, 12],
-  };
 
   // How far the moon is ahead of the sun, in degrees: 0 is new, 90 the first
   // quarter, 180 full. The mean motion and its largest corrections (Meeus,
@@ -23,9 +17,9 @@
     return (phase % 360 + 360) % 360;
   }
 
-  // The seed places the stars. crc32 comes from epub.js, which needs it
+  // The seed decides about the stars. crc32 comes from epub.js, which needs it
   // for the ZIP file too.
-  function drawCover({ seed, date, showDate }, crc32) {
+  function drawCover({ seed, date }, crc32) {
     const random = (n) => {   // 0 to n - 1
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return Math.floor(seed / 2 ** 32 * n);
@@ -45,22 +39,19 @@
       return Math.abs(x) <= half && (phase <= 180 ? x >= edge * half : x <= -edge * half);
     });
 
-    if (showDate) {
-      const text = date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-      const left = Math.round((WIDTH - (text.length * 6 - 1) * DATE.dot) / 2);
-      [...text].forEach((c, i) => DIGITS[c].forEach((bits, line) => {
-        for (let k = 0; k < 5; k++) {
-          if (bits >> (4 - k) & 1) draw(left + (i * 6 + k) * DATE.dot + 2, DATE.y + line * DATE.dot + 2, 2, () => true);
-        }
-      }));
-    }
-
     for (let i = 0; i < STARS; i++) {
       const x = 20 + random(WIDTH - 40), y = 20 + random(HEIGHT - 40);
       if (Math.hypot(x - MOON.x, y - MOON.y) < MOON.r + 25) continue;   // also not on its dark side
-      if (showDate && Math.abs(y - DATE.y - 17) < 45) continue;
       if (i < 7) draw(x, y, 14, (dx, dy) => Math.sqrt(Math.abs(dx)) + Math.sqrt(Math.abs(dy)) <= Math.sqrt(14));   // four points
       else { const r = 1 + random(3); draw(x, y, r, (dx, dy) => dx * dx + dy * dy <= r * r); }
+    }
+
+    if (random(4) === 0) {   // a shooting star, above or below the moon
+      const left = 40 + random(WIDTH - 220), top = random(2) ? 50 + random(90) : 510 + random(160), falls = random(2);
+      for (let i = 0; i <= 140; i++) {   // from the tail to the head
+        const r = Math.round(i / 45);
+        draw(left + (falls ? i : 140 - i), top + (i >> 1), r, (dx, dy) => dx * dx + dy * dy <= r * r);
+      }
     }
 
     let a = 1, b = 0;

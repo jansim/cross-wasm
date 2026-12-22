@@ -129,9 +129,8 @@ ${body}</body>
 
   // {title, poems: [{title, author, lines}]} to {bytes, docs}: an EPUB 3 (with an
   // NCX) and its spine, as [{file, size, poem}] where poem is an
-  // index of poems. lines is an array of lines or one string. showDate puts the
-  // date on the cover.
-  function typeset({ title, poems, end = '', modified = new Date(), showDate = false }) {
+  // index of poems. lines is an array of lines or one string.
+  function typeset({ title, poems, end = '', modified = new Date() }) {
     if (!poems.length) throw new Error('no poems');
     const name = tidy(title) || 'Poems';
     const poets = [...new Set(poems.map(p => tidy(p.author)).filter(Boolean))];
@@ -187,7 +186,7 @@ ${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>
       ['OEBPS/nav.xhtml', nav],
       ['OEBPS/toc.ncx', ncx],
       ['OEBPS/style.css', CSS],
-      ['OEBPS/cover.png', drawCover({ seed: hash, date: modified, showDate }, crc32)],
+      ['OEBPS/cover.png', drawCover({ seed: hash, date: modified }, crc32)],
       ...files,
     ]);
     const size = (text) => new TextEncoder().encode(text).length;

@@ -3,7 +3,7 @@
   "title": "Poetry",
   "description": "Find poems, or take them out of an EPUB, and read them set as verse. Favorite them while reading, and keep 30 random ones on the card.",
   "author": "jansim",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "compatibility": {
     "firmware_family": ["crosspoint"],
     "plugin_api_min": 1,

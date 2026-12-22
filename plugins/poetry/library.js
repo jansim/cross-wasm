@@ -205,7 +205,7 @@
       for (const [id, p] of spare) if (picked.size < RANDOM_COUNT && !picked.has(id)) picked.set(id, p);
       if (!picked.size) throw new Error('no poems of this length found');
       const { bytes } = typeset({
-        title: 'Random Poems', poems: [...picked.values()], showDate: true,
+        title: 'Random Poems', poems: [...picked.values()],
         end: 'That was the last one. For new poems, open File Transfer and press Refresh in the Poetry card of the Plugins page. Poems you bookmarked move to Favorite Poems.',
       });
       await forget(RANDOM);
