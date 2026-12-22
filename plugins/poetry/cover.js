@@ -1,35 +1,40 @@
-// Draws the cover that all the books share: a moon, and its reflection in the
-// water as lines of verse. It is a PNG in pure black and white, at the size of the
+// Draws the cover of a book: a night sky, with a phase of the moon and stars that
+// differ from book to book. It is a PNG in pure black and white, at the size of the
 // reader's screen, so nothing needs dithering or scaling on e-ink.
 (function (root) {
   'use strict';
   const WIDTH = 480, HEIGHT = 800;
-  const MOON = { x: 240, y: 235, r: 105 };
-  const STARS = [[92, 118, 4], [388, 92, 3], [68, 300, 3], [412, 268, 4], [150, 66, 2], [330, 60, 2], [120, 212, 2], [396, 180, 2]];
-  const STANZAS = [[250, 210, 270, 180], [220, 160, 200, 130], [150, 90]];   // line lengths
-  const LINE = 10, LINE_STEP = 24, STANZA_GAP = 22;
+  const MOON = { x: 240, y: 300, r: 115 };
+  const STARS = 45;
 
-  const bars = [];
-  let y = 440;
-  for (const stanza of STANZAS) {
-    for (const length of stanza) { bars.push([y, length / 2]); y += LINE_STEP; }
-    y += STANZA_GAP;
-  }
-
-  const inDisc = (x, y, cx, cy, r) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
-  function isWhite(x, y) {
-    const edge = Math.min(x, y, WIDTH - 1 - x, HEIGHT - 1 - y);
-    if (edge >= 18 && edge < 21) return true;   // frame
-    return inDisc(x, y, MOON.x, MOON.y, MOON.r) || STARS.some(([sx, sy, r]) => inDisc(x, y, sx, sy, r)) ||
-      bars.some(([top, half]) => y >= top && y < top + LINE && Math.abs(x + 0.5 - MOON.x) < half);
-  }
-
-  // crc32 comes from epub.js, which needs it for the ZIP file too.
-  function drawCover(crc32) {
+  // The same seed gives the same cover. crc32 comes from epub.js, which needs it
+  // for the ZIP file too.
+  function drawCover(seed, crc32) {
+    const random = (n) => {   // 0 to n - 1
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor(seed / 2 ** 32 * n);
+    };
     const row = WIDTH / 8 + 1, pixels = new Uint8Array(row * HEIGHT);   // a filter byte, then 8 pixels to a byte
-    for (let y = 0; y < HEIGHT; y++) {
-      for (let x = 0; x < WIDTH; x++) if (isWhite(x, y)) pixels[y * row + 1 + (x >> 3)] |= 0x80 >> (x & 7);
+    const draw = (cx, cy, r, isWhite) => {
+      for (let y = -r; y <= r; y++) {
+        for (let x = -r; x <= r; x++) if (isWhite(x, y)) pixels[(cy + y) * row + 1 + (cx + x >> 3)] |= 0x80 >> (cx + x & 7);
+      }
+    };
+
+    // from a thin crescent (1) over full (4) to a thin crescent on the other side (7)
+    const phase = 1 + random(7), edge = Math.cos(phase / 4 * Math.PI);
+    draw(MOON.x, MOON.y, MOON.r, (x, y) => {
+      const half = Math.sqrt(MOON.r ** 2 - y * y);   // width of the disc here
+      return Math.abs(x) <= half && (phase <= 4 ? x >= edge * half : x <= -edge * half);
+    });
+
+    for (let i = 0; i < STARS; i++) {
+      const x = 20 + random(WIDTH - 40), y = 20 + random(HEIGHT - 40);
+      if (Math.hypot(x - MOON.x, y - MOON.y) < MOON.r + 25) continue;   // also not on its dark side
+      if (i < 7) draw(x, y, 14, (dx, dy) => Math.sqrt(Math.abs(dx)) + Math.sqrt(Math.abs(dy)) <= Math.sqrt(14));   // four points
+      else { const r = 1 + random(3); draw(x, y, r, (dx, dy) => dx * dx + dy * dy <= r * r); }
     }
+
     let a = 1, b = 0;
     for (const p of pixels) { a = (a + p) % 65521; b = (b + a) % 65521; }
 

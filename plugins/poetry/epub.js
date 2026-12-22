@@ -144,7 +144,7 @@ ${body}</body>
     docs.push(...chapters);
     if (end) docs.push({ file: 'end.xhtml', title: 'The end', body: `<h1>The end</h1>\n<p class="how">${escapeXml(end)}</p>\n` });
     // identifies the content, so the same book keeps its reading position
-    const id = 'poetry-' + crc32(new TextEncoder().encode(name + docs.map(d => d.body).join(''))).toString(16);
+    const hash = crc32(new TextEncoder().encode(name + docs.map(d => d.body).join(''))), id = 'poetry-' + hash.toString(16);
     const x = escapeXml;
     const opf = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
@@ -186,7 +186,7 @@ ${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>
       ['OEBPS/nav.xhtml', nav],
       ['OEBPS/toc.ncx', ncx],
       ['OEBPS/style.css', CSS],
-      ['OEBPS/cover.png', drawCover(crc32)],
+      ['OEBPS/cover.png', drawCover(hash, crc32)],
       ...files,
     ]);
     const size = (text) => new TextEncoder().encode(text).length;
