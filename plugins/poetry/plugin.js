@@ -1,7 +1,7 @@
 // Poetry's card on the reader's Plugins page: find poems on PoetryDB, take
 // them out of an EPUB (see import.js) or paste your own, and save them to /Poetry
 // as one typeset EPUB (see epub.js). Also keeps a book of random poems and the favorites
-// and ratings (see library.js).
+// (see library.js).
 CrossPoint.registerPlugin(async (container, api) => {
   'use strict';
   const DB = 'https://poetrydb.org/';
@@ -28,9 +28,8 @@ CrossPoint.registerPlugin(async (container, api) => {
       .poetry li details { margin: 0; }
       .poetry .drop { margin: 12px 0; padding: 4px 12px; border: 2px dashed var(--border-color); border-radius: 6px; }
       .poetry .drop.over { border-color: var(--font-color); }
-      .poetry .heart, .poetry .stars button { border: 0; padding: 4px; background: none; color: var(--muted-color); font-size: 1.3em; line-height: 1; cursor: pointer; }
-      .poetry .heart.on, .poetry .stars .on { color: var(--accent-color, var(--font-color)); }
-      .poetry li > .stars { flex: none; white-space: nowrap; }
+      .poetry .heart { border: 0; padding: 4px; background: none; color: var(--muted-color); font-size: 1.3em; line-height: 1; cursor: pointer; }
+      .poetry .heart.on { color: var(--accent-color, var(--font-color)); }
       .poetry li.top { align-items: flex-start; }
       .poetry h3 { margin: 24px 0 8px; }
       .poetry details { margin: 12px 0; }
@@ -47,20 +46,16 @@ CrossPoint.registerPlugin(async (container, api) => {
           <option value="40">Up to 40 lines</option><option value="100">Up to 100 lines</option><option value="250" selected>Up to 250 lines</option>
         </select>
       </div>
-      <h3>Favorites and ratings</h3>
+      <h3>Favorites</h3>
       <div class="bar">
-        <select data-id="show" aria-label="Show">
-          <option value="favorite">Favorites</option><option value="rated">All rated</option>
-          <option value="5">5 stars</option><option value="4">4 stars</option><option value="3">3 stars</option><option value="2">2 stars</option><option value="1">1 star</option>
-        </select>
-        <select data-id="order" aria-label="Sort by"><option value="new">Newest first</option><option value="stars">Best first</option><option value="author">By poet</option><option value="title">By title</option></select>
+        <select data-id="order" aria-label="Sort by"><option value="new">Newest first</option><option value="author">By poet</option><option value="title">By title</option></select>
         <input data-id="filter" type="search" placeholder="Filter" aria-label="Filter">
       </div>
       <p class="poetry-msg" data-id="library-status" role="status"></p>
       <ul class="found" data-id="library"></ul>
       <details>
-        <summary>How to favorite and rate while reading</summary>
-        <p>Bookmark a poem to make it a favorite. To rate it, open a number after “Rate:” below the poem and bookmark the page that opens. Then come back to this page: it reads the bookmarks.</p>
+        <summary>How to favorite while reading</summary>
+        <p>Bookmark a poem to make it a favorite. Remove the bookmark in “Favorite Poems” to drop it. Then come back to this page: it reads the bookmarks.</p>
         <div data-id="hold" hidden>
           <p>Holding Select can set a bookmark, which is quicker than the menu. This applies to all books.</p>
           <button class="folder-action-btn" type="button" data-id="hold-fix">Bookmark by holding Select</button>
@@ -169,7 +164,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     return poem;
   }
 
-  // ---- random poems, favorites and ratings ------------------------------------------------
+  // ---- random poems and favorites ------------------------------------------------
 
   // A line of text and, when opened, the poem.
   function poemDetails(p, note) {
@@ -206,51 +201,40 @@ CrossPoint.registerPlugin(async (container, api) => {
   }
 
   function showLibrary() {
-    const all = library.poems(), show = $('show').value, words = $('filter').value.trim().toLowerCase(), source = library.source;
+    const all = library.poems(), words = $('filter').value.trim().toLowerCase(), source = library.source;
     const at = library.random && new Date(library.random.at).toLocaleDateString();
-    const favorites = all.filter(p => p.favorite).length;
+    const favorites = all.length;
     say('random-status', library.random
       ? `${library.random.count} random poems on the reader since ${at}, and ${favorites} favorite${favorites === 1 ? '' : 's'}. Refresh replaces the random ones and keeps the favorites.`
       : `Refresh puts ${library.RANDOM_COUNT} random poems on the reader, to read offline as “Random Poems”.`);
     $('source').replaceChildren(new Option('From PoetryDB', ''), ...(source ? [new Option(`From ${source}`, source, true, true)] : []));
 
     const by = {
-      new: (a, b) => (b.since || 0) - (a.since || 0), stars: (a, b) => b.stars - a.stars,
+      new: (a, b) => (b.since || 0) - (a.since || 0),
       author: (a, b) => a.author.localeCompare(b.author), title: (a, b) => a.title.localeCompare(b.title),
     }[$('order').value];
-    const shown = all.filter(p => (show === 'favorite' ? p.favorite : show === 'rated' ? p.stars : p.stars === +show))
+    const shown = all
       .filter(p => !words || `${p.title}\n${p.author}\n${p.lines}`.toLowerCase().includes(words)).sort(by);
     say('library-status', shown.length ? `${shown.length} poem${shown.length === 1 ? '' : 's'}.` : words ? 'Nothing matches.' : 'None yet.');
     const open = new Set([...$('library').querySelectorAll('li')].filter(li => li.querySelector('details').open).map(li => li.dataset.poem));
     $('library').replaceChildren(...shown.map(p => {
-      const li = document.createElement('li'), text = document.createElement('span'), stars = document.createElement('span'), heart = document.createElement('button');
+      const li = document.createElement('li'), text = document.createElement('span'), heart = document.createElement('button');
       li.className = 'top';
       li.dataset.poem = p.id;
       const details = poemDetails(p, p.author);
       details.open = open.has(p.id);
       text.append(details);
-      stars.className = 'stars';
-      for (let n = 1; n <= 5; n++) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = n <= p.stars ? '★' : '☆';
-        b.classList.toggle('on', n <= p.stars);
-        b.setAttribute('aria-label', n === p.stars ? `Remove the rating of ${p.title}` : `Give ${p.title} ${n} of 5 stars`);
-        b.onclick = () => withLibrary('library-status', 'Saving…', () => library.set(p.id, { stars: n === p.stars ? 0 : n }));
-        stars.append(b);
-      }
       heart.type = 'button';
-      heart.className = `heart${p.favorite ? ' on' : ''}`;
-      heart.textContent = p.favorite ? '♥' : '♡';
-      heart.setAttribute('aria-label', `${p.title} is a favorite`);
-      heart.setAttribute('aria-pressed', !!p.favorite);
-      heart.onclick = () => withLibrary('library-status', 'Saving…', () => library.set(p.id, { favorite: p.favorite ? 0 : 1 }));
-      li.append(text, stars, heart);
+      heart.className = 'heart on';
+      heart.textContent = '♥';
+      heart.setAttribute('aria-label', `Remove ${p.title} from the favorites`);
+      heart.onclick = () => withLibrary('library-status', 'Saving…', () => library.setFavorite(p.id, p, false));
+      li.append(text, heart);
       return li;
     }));
   }
 
-  for (const id of ['show', 'order']) $(id).onchange = showLibrary;
+  $('order').onchange = showLibrary;
   $('filter').oninput = showLibrary;
   $('refresh').onclick = () => withLibrary('random-status', 'Getting new poems…', () => library.refresh({
     maxLines: +$('length').value,
@@ -430,7 +414,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     say('status', 'Saving…');
     try {
       const bytes = await getBytes();
-      const { value } = await library.saveBook(name, bytes, () => confirm(`Replace /${FOLDER}/${name}? Its favorites and ratings are kept.`));
+      const { value } = await library.saveBook(name, bytes, () => confirm(`Replace /${FOLDER}/${name}? Its favorites are kept.`));
       say('status', value ? `Saved /${FOLDER}/${name}` : 'Not saved.');
     } catch (e) {
       say('status', `Could not save: ${e.message}`, true);

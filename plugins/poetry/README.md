@@ -5,13 +5,13 @@ Reads poems as verse: every line break, indent and stanza is kept, a line too lo
 START HERE
 "starter.epub" in this plugin's folder holds fifteen well-known poems. Open it from Browse Files > plugins > poetry. No Wi-Fi needed.
 
-RANDOM POEMS, FAVORITES AND RATINGS
+RANDOM POEMS AND FAVORITES
 1. Open File Transfer on the reader, go to its address in a browser, and find Poetry on the Plugins page.
 2. Press Refresh. It puts 30 random poems on the reader as "Random Poems" in the Poetry folder, to read offline. None is longer than 250 lines; you can choose a lower limit.
-3. While reading, bookmark a poem to make it a favorite. To rate it, open a number after "Rate:" below the poem (menu > Links and Footnotes, or tap it) and bookmark the page that opens. Back returns to the poem. The page above has a button that lets you bookmark by holding Select.
-4. Next time you open that page, it reads your bookmarks and lists favorites and ratings, where you can also change them. Favorites stay on the reader as "Favorite Poems". Refresh replaces the other random poems with 30 new ones.
+3. While reading, bookmark a poem to make it a favorite. Remove its bookmark in "Favorite Poems" to drop it. The page above has a button that lets you bookmark by holding Select.
+4. Next time you open that page, it reads your bookmarks and lists your favorites, where you can also remove them. Favorites stay on the reader as "Favorite Poems". Refresh replaces the other random poems with 30 new ones.
 To draw from a book of your own, drop its EPUB on the page and press "Draw random poems from these".
-Favorites and ratings also work in the other books made here. They are kept in Poetry/library.json: do not delete it.
+Favorites also work in the other books made here. They are kept in Poetry/library.json: do not delete it.
 
 MAKE A BOOK (best looking)
 1. Open File Transfer on the reader and go to its address in a browser.

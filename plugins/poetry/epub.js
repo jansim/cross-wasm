@@ -11,11 +11,6 @@
   //   there, but stops the reader's "extra paragraph spacing" between lines.
   // - A margin or padding is capped at 2em each, hence the split below.
   // - Each poem is its own file: it starts on a new page and is a chapter.
-  // - The only thing a person can record while reading is a bookmark on a page. So
-  //   each poem has a sheet of five small pages at the back of the book, one per
-  //   number of stars, that the links below the poem open. A bookmark on one of
-  //   them is the rating; a bookmark on the poem makes it a favorite. library.js
-  //   reads both from the card.
   const MAX_INDENT = 12;   // spaces, of 0.25em each
   const HANG = 1;
   const indentCss = Array.from({ length: MAX_INDENT - 1 }, (_, i) => {
@@ -30,8 +25,6 @@ p.end { margin-bottom: 0.3em; }
 p.part { font-variant: small-caps; margin: 0.3em 0 0.1em 0; }
 h1.book { text-align: center; font-size: 1.6em; margin: 4em 0 1em 0; }
 h1.poets { text-align: center; font-size: 1em; font-style: italic; margin: 0; }
-p.rate { margin-top: 0.8em; font-size: 0.8em; }
-h1.stars { margin-top: 3em; page-break-before: always; }
 p.how { font-size: 0.88em; margin-top: 0.8em; padding-left: 0; text-indent: 0; }
 ${indentCss}`;
 
@@ -133,22 +126,15 @@ ${body}</body>
 
   // ---- the book ---------------------------------------------------------------
 
-  const STARS = [1, 2, 3, 4, 5];
-  const rateLinks = (n) => `<p class="rate">Rate: ${STARS.map(s => `<a href="rate${n}.xhtml#s${s}">\u00a0${s}\u00a0</a>`).join(' ')}</p>\n`;
-  // The id is not on the heading: the reader would open the page before the break.
-  const ratePages = (title) => STARS.map(s => `<h1 class="stars">${s} of 5 stars</h1>
-<p class="how" id="s${s}"><i>${escapeXml(title)}</i></p>
-<p class="how">Bookmark this page to give the poem ${s} star${s > 1 ? 's' : ''}. Back returns to the poem.</p>\n`).join('');
-
   // {title, poems: [{title, author, lines}]} to {bytes, docs}: an EPUB 3 (with an
-  // NCX) and its spine, as [{file, size, poem, rates}] where poem and rates are
-  // indexes of poems. lines is an array of lines or one string.
+  // NCX) and its spine, as [{file, size, poem}] where poem is an
+  // index of poems. lines is an array of lines or one string.
   function typeset({ title, poems, end = '', modified = new Date() }) {
     if (!poems.length) throw new Error('no poems');
     const name = tidy(title) || 'Poems';
     const poets = [...new Set(poems.map(p => tidy(p.author)).filter(Boolean))];
     const creator = poets.length === 1 ? poets[0] : 'Various poets';
-    const chapters = poems.map((p, i) => ({ file: `poem${i + 1}.xhtml`, title: tidy(p.title) || 'Untitled', body: poemBody({ ...p, title: tidy(p.title) || 'Untitled' }) + rateLinks(i + 1), poem: i }));
+    const chapters = poems.map((p, i) => ({ file: `poem${i + 1}.xhtml`, title: tidy(p.title) || 'Untitled', body: poemBody({ ...p, title: tidy(p.title) || 'Untitled' }), poem: i }));
     const docs = [];
     if (poems.length > 1) {   // a single poem opens on the poem itself
       const cover = `<h1 class="book">${escapeXml(name)}</h1>\n<h1 class="poets">${escapeXml(poets.length <= 4 ? poets.join(', ') : creator)}</h1>\n`;
@@ -156,9 +142,6 @@ ${body}</body>
     }
     docs.push(...chapters);
     if (end) docs.push({ file: 'end.xhtml', title: 'The end', body: `<h1>The end</h1>\n<p class="how">${escapeXml(end)}</p>\n` });
-    // the rating pages come last, under one entry in the contents
-    docs.push(...chapters.map((c, i) => ({ file: `rate${i + 1}.xhtml`, title: i ? '' : 'Ratings', body: ratePages(c.title), rates: i })));
-    const listed = docs.filter(d => d.title);
     // identifies the content, so the same book keeps its reading position
     const id = 'poetry-' + crc32(new TextEncoder().encode(name + docs.map(d => d.body).join(''))).toString(16);
     const x = escapeXml;
@@ -182,17 +165,17 @@ ${docs.map((_, i) => `<itemref idref="d${i}"/>`).join('\n')}
 </spine>
 </package>
 `;
-    const nav = page('Contents', `<nav epub:type="toc"><h1>Contents</h1><ol>\n${listed.map(d => `<li><a href="${d.file}">${x(d.title)}</a></li>`).join('\n')}\n</ol></nav>\n`);
+    const nav = page('Contents', `<nav epub:type="toc"><h1>Contents</h1><ol>\n${docs.map(d => `<li><a href="${d.file}">${x(d.title)}</a></li>`).join('\n')}\n</ol></nav>\n`);
     const ncx = `<?xml version="1.0" encoding="utf-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
 <head><meta name="dtb:uid" content="${id}"/></head>
 <docTitle><text>${x(name)}</text></docTitle>
 <navMap>
-${listed.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${x(d.title)}</text></navLabel><content src="${d.file}"/></navPoint>`).join('\n')}
+${docs.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><text>${x(d.title)}</text></navLabel><content src="${d.file}"/></navPoint>`).join('\n')}
 </navMap>
 </ncx>
 `;
-    const files = docs.map(d => ['OEBPS/' + d.file, page(d.title || 'Rating', d.body)]);
+    const files = docs.map(d => ['OEBPS/' + d.file, page(d.title, d.body)]);
     const bytes = zip([
       ['mimetype', 'application/epub+zip'],
       ['META-INF/container.xml', '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>\n'],
@@ -203,7 +186,7 @@ ${listed.map((d, i) => `<navPoint id="n${i}" playOrder="${i + 1}"><navLabel><tex
       ...files,
     ]);
     const size = (text) => new TextEncoder().encode(text).length;
-    return { bytes, docs: docs.map((d, i) => ({ file: d.file, size: size(files[i][1]), poem: d.poem, rates: d.rates })) };
+    return { bytes, docs: docs.map((d, i) => ({ file: d.file, size: size(files[i][1]), poem: d.poem })) };
   }
   const buildEpub = (book) => typeset(book).bytes;
 
