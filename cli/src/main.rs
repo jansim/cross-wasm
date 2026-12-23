@@ -53,6 +53,7 @@ fn main() {
     let mut sample = 0f64;
     let mut out_pgm = String::new();
     let mut out_ram = String::new();
+    let mut out_sd = String::new();
     let mut out_flash = String::new();
     let mut skip_setup = false;
     let mut trace_unknown = false;
@@ -75,6 +76,7 @@ fn main() {
             "--pgm" => { out_pgm = args[i + 1].clone(); i += 1; }
             "--skip-setup" => skip_setup = true,
             "--flash-out" => { out_flash = args[i + 1].clone(); i += 1; }
+            "--sd-out" => { out_sd = args[i + 1].clone(); i += 1; }
             "--ram" => { out_ram = args[i + 1].clone(); i += 1; }
             "--unknown" => trace_unknown = true,
             "--panel-rev" => { panel_rev = Some(u8::from_str_radix(args[i + 1].trim_start_matches("0x"), 16).unwrap()); i += 1; }
@@ -246,6 +248,17 @@ fn main() {
         let mut data = format!("P5\n{} {}\n255\n", w, h).into_bytes();
         data.extend_from_slice(&px);
         std::fs::write(&out_ram, data).unwrap();
+    }
+    if !out_sd.is_empty() {
+        for (path, _) in m.sd_list() {
+            // a card can hold any name: keep the files inside the folder
+            let rel = path.trim_start_matches('/');
+            if path.ends_with('/') || rel.split('/').any(|c| c.is_empty() || c == "..") { continue; }
+            let Some(data) = m.sd_read_file(&path) else { continue };
+            let to = std::path::Path::new(&out_sd).join(rel);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, data).unwrap();
+        }
     }
     if !out_flash.is_empty() {
         std::fs::write(&out_flash, &m.sys.flash).unwrap();

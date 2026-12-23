@@ -119,6 +119,7 @@ function setLoaded() {
   loaded = true;
   $('hint').classList.add('hidden');
   for (const id of ['reset', 'pause', 'format', 'refresh']) $(id).disabled = false;
+  loadedWaiters.splice(0).forEach(f => f());
 }
 
 // ---- worker ------------------------------------------------------------------
@@ -362,6 +363,7 @@ const DEFAULT_FIRMWARES = [
 let firmwares = DEFAULT_FIRMWARES;
 let fetching = false;
 const readyWaiters = [];  // resolved when the worker is ready
+const loadedWaiters = []; // resolved when a firmware is loaded
 
 async function getJson(url) {
   const r = await fetch(url, { cache: 'no-cache' });

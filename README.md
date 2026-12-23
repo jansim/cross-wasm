@@ -133,6 +133,11 @@ device does over Wi-Fi does not work: catalog browsing and sign-in on its screen
 and event delivery. Queued events
 are still written to `<plugin>/events.jsonl`, which you can download from the file list.
 
+A link can install a plugin from its GitHub repository: `?firmware=latest&plugin=<owner>/<repo>`, or
+`&plugin=<owner>/<repo>@<branch, tag or commit>` to try changes before a release. The repository needs the
+layout Plugin Hub asks for, one `<name>.crosspoint-plugin/` folder with `name` and `files` in its
+`manifest.json`. For example, `?firmware=latest&plugin=jansim/poetry.crosspoint-plugin`.
+
 ### GitHub Pages
 
 `.github/workflows/pages.yml` runs the tests, builds the wasm and deploys `web/` on every push
@@ -157,6 +162,7 @@ cargo build --release
 page does; `home` is the X4 Pro Home key); `--tap t:x:y[:secs]` touches the X4 Pro screen at panel
 pixel (x, y) of the 800×480 panel; `--board x4c|x4pro` overrides the device detected from the firmware;
 `--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM;
+`--sd-out dir` copies the SD card's files to a folder at the end;
 `--flash-out flash.bin` writes the 16 MB flash at the end (it can be run again as a firmware);
 `--skip-setup` marks the stock firmware's first-run setup as done before booting;
 `--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
