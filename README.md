@@ -133,18 +133,10 @@ device does over Wi-Fi does not work: catalog browsing and sign-in on its screen
 and event delivery. Queued events
 are still written to `<plugin>/events.jsonl`, which you can download from the file list.
 
-### Poetry plugin
-
-`plugins/poetry/` is a CrossPoint plugin for reading poems set as verse. Add it with **Load from
-folder** in the Plugins panel (or drop the folder). **Open page** there shows its web page, which keeps
-30 random poems and your favorites on the card and makes books from
-[PoetryDB](https://poetrydb.org), an existing EPUB or pasted text. The books are in
-**Browse Files → Poetry** on the device. Taking poems out of an EPUB needs a real reader: the emulator's
-sandbox keeps the page from measuring the book's layout. See its [README](plugins/poetry/README.md) for how to use it.
-
-* `cover.js` draws the cover and `epub.js` sets the poems; it explains how the markup suits CrossPoint's layout.
-* `import.js` takes poems out of an EPUB by laying it out in the browser and measuring where the lines are.
-* `library.js` keeps the random poems and the favorites, which it reads from the bookmarks made on the reader.
+A link can install a plugin from its GitHub repository: `?firmware=latest&plugin=<owner>/<repo>`, or
+`&plugin=<owner>/<repo>@<branch, tag or commit>` to try changes before a release. The repository needs the
+layout Plugin Hub asks for, one `<name>.crosspoint-plugin/` folder with `name` and `files` in its
+`manifest.json`. For example, `?firmware=latest&plugin=jansim/poetry.crosspoint-plugin`.
 
 ### GitHub Pages
 
@@ -169,8 +161,9 @@ cargo build --release
 `--press t:button:secs` holds a button (e.g. `0:power:2.5` to switch the device on, as the web
 page does; `home` is the X4 Pro Home key); `--tap t:x:y[:secs]` touches the X4 Pro screen at panel
 pixel (x, y) of the 800×480 panel; `--board x4c|x4pro` overrides the device detected from the firmware;
-`--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM; `--sd-out dir` copies the SD card's files to a folder at
-the end; `--flash-out flash.bin` writes the 16 MB flash at the end (it can be run again as a firmware);
+`--panel-rev 40` makes the panel report a UC8179; `--ram out.pgm` dumps the whole panel RAM;
+`--sd-out dir` copies the SD card's files to a folder at the end;
+`--flash-out flash.bin` writes the 16 MB flash at the end (it can be run again as a firmware);
 `--skip-setup` marks the stock firmware's first-run setup as done before booting;
 `--elf` (repeatable) adds symbols for traces; `--sample N` prints each core's PC every N
 seconds; `--unknown` logs unhandled MMIO; `--itrace N`/`--ctrace core:cycle:count` trace
@@ -216,7 +209,6 @@ core/      the emulator (Rust, compiled to wasm32-unknown-unknown with a plain C
 cli/       native runner
 web/       the browser UI (index.html, app.js, plugins.js, worker.js) + esp32s3_rom.bin + xtemu.wasm;
            web UI and plugins' web pages (web-frame.html, plugin-frame.*, device-*.js, device/)
-plugins/   poetry/ (a CrossPoint plugin)
 tools/     mkrom.py (packs the ROM ELF), pie_encodings.py
 ```
 

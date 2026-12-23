@@ -99,6 +99,23 @@ async function installPlugin(p) {
   renderPlugins();
 }
 
+// The catalog entry for a plugin's GitHub repository, given as owner/repo or
+// owner/repo@<branch, tag or commit>, in the layout Plugin Hub asks for.
+async function repositoryEntry(where) {
+  const [, repo, ref] = /^([\w-]+\/[\w.-]+)(?:@(.+))?$/.exec(where) || [];
+  if (!repo) throw new Error('expected owner/repo');
+  const api = `https://api.github.com/repos/${repo}`;
+  // by commit, as GitHub serves the files of a branch from a cache for minutes
+  const { sha } = await getJson(`${api}/commits/${encodeURIComponent(ref || 'HEAD')}`);
+  const folders = (await getJson(`${api}/contents?ref=${sha}`)).filter(f => f.type === 'dir' && f.name.endsWith('.crosspoint-plugin'));
+  if (folders.length !== 1) throw new Error('the repository needs one <name>.crosspoint-plugin folder');
+  const base = `https://raw.githubusercontent.com/${repo}/${sha}/${encodeURIComponent(folders[0].name)}/`;
+  const { name, title, files } = await getJson(base + 'manifest.json');
+  const entry = { name, title, files, base };
+  if (!validEntry(entry)) throw new Error('its manifest.json needs a name and files');
+  return entry;
+}
+
 function removePlugin(p) {
   if (confirm(`Remove ${p.title} and everything in ${p.dir}/ from the card?`)) {
     worker.postMessage({ type: 'removeplugin', dir: p.dir });
@@ -267,3 +284,20 @@ $('plugins-panel').ontoggle = () => {
   worker.postMessage({ type: 'list' });
   if (!catalog) loadCatalog();
 };
+
+// ?plugin= installs a plugin from its repository, once a firmware is loaded.
+{
+  const where = new URLSearchParams(location.search).get('plugin');
+  if (where) {
+    (async () => {
+      try {
+        const entry = await repositoryEntry(where);
+        if (!loaded) await new Promise(r => loadedWaiters.push(r));
+        await installPlugin(entry);
+      } catch (err) {
+        toast(`Could not install ${where}: ${err.message}`, true);
+        log(`[emulator] could not install plugin ${where}: ${err.message}\n`);
+      }
+    })();
+  }
+}
